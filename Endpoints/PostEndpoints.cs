@@ -11,9 +11,10 @@ public static class PostEndpoints
 {
     public static void MapPostEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/posts");
+        var group = app.MapGroup("/posts"); // 
         
         //public
+        //TODO: make GetAllPostsForUser, GetPostByName(Search)
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
         group.MapGet("/{id}/vote", GetVoteByPostId);
