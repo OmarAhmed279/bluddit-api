@@ -13,5 +13,13 @@ public record CreatePostRequest
     public required string Body {get; init; }
 }
 
-public record DeletePostRequest();
-public record UpdatePostRequest();
+//public record DeletePostRequest();
+
+public record UpdatePostRequest()
+{
+    [Required, StringLength(300, MinimumLength = 1)]
+    public required string Title { get; init; }
+
+    [StringLength(40000)]
+    public string Body { get; init; } = string.Empty;
+}

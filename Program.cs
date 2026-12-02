@@ -29,7 +29,7 @@ builder.Services.Configure<MongoDbOptions>(options =>
 builder.Services.Configure<JwtOptions>(options =>
 {
     options.Secret = jwt;
-    options.ExpiresInHours = 2;
+    options.ExpiresInHours = 1;
 });
 
 var connectionString = $"mongodb+srv://{dbUser}:{dbPassword}@{dbClusterUrl}/{databaseName}";

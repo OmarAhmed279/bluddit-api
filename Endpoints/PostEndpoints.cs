@@ -4,7 +4,7 @@ using Bluddit.Api.Requests;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
-
+using System.Security.Claims;
 namespace Bluddit.Api.Endpoints;
 
 public static class PostEndpoints
@@ -98,25 +98,150 @@ public static class PostEndpoints
     
     private static async Task<IResult> CreatePost(CreatePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
     {
-        return null;
+            // Get the authenticated user's ID from the JWT claims
+        var userId = context.User.FindFirstValue(
+            ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrEmpty(userId))
+            return Results.Unauthorized();
+
+        // Validate community ID
+        if (!ObjectId.TryParse(request.CommunityId, out _))
+            return Results.BadRequest( new { message = "Invalid community ID format." });
+
+        // Validate input
+        if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Body))
+        {
+            return Results.BadRequest( new { message = "Title and body are required." });
+        }
+
+        if (request.Title.Length > 300 || request.Body.Length > 40000)
+        {
+            return Results.BadRequest( new { message = "Title or body exceeds the allowed length." });
+        }
+
+        // Check whether the community exists
+        var community = await communities.Find(x => x.Id == request.CommunityId).FirstOrDefaultAsync();
+
+        if (community == null)
+            return Results.NotFound(new { message = "Community not found." });
+
+        var isMember = user.CommunityMemberships?.Any(m => m.CommunityId == request.CommunityId) ?? false;
+
+        if (!isMember)
+            return Results.Forbid();
+
+        // Create the post
+        var post = new Post
+        {
+            AuthorId = userId,
+            CommunityId = request.CommunityId,
+            Title = request.Title.Trim(),
+            Content = request.Body,
+            Upvotes = 0,
+            Downvotes = 0,
+            CreationDate = DateTime.UtcNow
+        };
+
+        await posts.InsertOneAsync(post);
+
+        return Results.Created($"/posts/{post.Id}",new
+        {
+            message = "Post created successfully.",
+            post
+        });
     }
 
     private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
     {
-        return null;
+        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrEmpty(userId))
+            return Results.Unauthorized();
+
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid post ID format." });
+
+        // Validate input
+        if (string.IsNullOrWhiteSpace(request.Title) ||
+            string.IsNullOrWhiteSpace(request.Body))
+        {
+            return Results.BadRequest(new { message = "Title and body are required." });
+        }
+
+        if (request.Title.Length > 300 || request.Body.Length > 40000)
+        {
+            return Results.BadRequest(new { message = "Title or body exceeds the allowed length." });
+        }
+
+        // Find the post
+        var post = await posts.Find(x => x.Id == id).FirstOrDefaultAsync();
+
+        if (post == null)
+            return Results.NotFound(new { message = "Post not found." });
+
+        // Check ownership
+        if (post.AuthorId != userId)
+            return Results.Forbid();
+
+        // Update only the permitted fields
+        var filter = Builders<Post>.Filter.And(
+            Builders<Post>.Filter.Eq(x => x.Id, id),
+            Builders<Post>.Filter.Eq(x => x.AuthorId, userId)
+        );
+
+        var update = Builders<Post>.Update.Set(x => x.Title, request.Title.Trim()).Set(x => x.Content, request.Body);
+
+        var result = await posts.UpdateOneAsync(filter, update);
+
+        if (result.MatchedCount == 0)
+            return Results.NotFound(new { message = "Post not found." });
+
+        return Results.Ok(new { message = "Post updated successfully." });
     }
     
-    private static async Task<IResult> DeletePost(string id, DeletePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
+    private static async Task<IResult> DeletePost(string id, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
     {
-        //TODO: actually add authorization check before deleting
+        // Get authenticated user ID from JWT
+        var userId = context.User.FindFirstValue(
+            ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrEmpty(userId))
+            return Results.Unauthorized();
+
+        // Validate post ID
         if (!ObjectId.TryParse(id, out _))
-        {
-            return Results.BadRequest(new { message = "Invalid ID format."});
-        }
-    
+            return Results.BadRequest(new { message = "Invalid post ID format." });
+
+        // Find the post
+        var post = await posts.Find(x => x.Id == id).FirstOrDefaultAsync();
+
+        if (post == null)
+            return Results.NotFound(new { message = "Post not found." });
+
+        // Check whether the authenticated user is the author
+        var isAuthor = post.AuthorId == userId;
+
+        // Check whether the authenticated user owns or moderates the community
+        var community = await communities.Find(x => x.Id == post.CommunityId).FirstOrDefaultAsync();
+
+        var isModerator = community != null && (community.OwnerId == userId || community.ModeratorIds.Contains(userId));
+
+        // Author or community moderator can delete
+        if (!isAuthor && !isModerator)
+            return Results.Forbid();
+
+        // Delete the post
         var result = await posts.DeleteOneAsync(x => x.Id == id);
-        return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Post '{id}' not found." })
-            : Results.Ok(new { message = "Post deleted successfully.", id });
+
+        if (result.DeletedCount == 0)
+            return Results.NotFound(new { message = "Post not found." });
+
+        return Results.Ok(
+            new
+            {
+                message = "Post deleted successfully.",
+                id
+            });
     }
 }
