@@ -13,9 +13,10 @@ public class Comment
     [BsonRepresentation(BsonType.ObjectId)]
     public string PostId { get; set; } = string.Empty;
     [BsonRepresentation(BsonType.ObjectId)]
-    public String? ParentId { get; set; }
+    public string? ParentId { get; set; }
     public string Content { get; set; } = string.Empty;
     public int Upvotes { get; set; } = 0;
     public int Downvotes { get; set; } = 0;
     public DateTime CreationDate { get; set; } = DateTime.UtcNow;
+    
 }

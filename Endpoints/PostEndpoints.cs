@@ -97,11 +97,37 @@ public static class PostEndpoints
     
     private static async Task<IResult> CreatePost(CreatePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
     {
-        return null;
+        if (!(ObjectId.TryParse(request.CommunityId, out _)&& ObjectId.TryParse(request.AuthorId, out _)))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format."});
+        }
+        Post post = new Post{
+            CommunityId = request.CommunityId,
+            Title = request.Title,
+            Content = request.Body,
+            AuthorId =request.AuthorId
+        };
+
+        await posts.InsertOneAsync(post);
+        return Results.Created($"/posts/{post.Id}", new {post.Id});
     }
 
     private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
     {
+
+        if (!(ObjectId.TryParse(request.CommunityId, out _)&& ObjectId.TryParse(request.AuthorId, out _)))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format."});
+        }
+        Post post = new Post{
+            CommunityId = request.CommunityId,
+            Title = request.Title,
+            Content = request.Body,
+            AuthorId =request.AuthorId
+        };
+
+        await         
+
         return null;
     }
     

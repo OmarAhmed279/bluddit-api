@@ -89,12 +89,24 @@ public static class CommentEndpoints
             ? Results.Ok(new { message = "Comment found.", result }) : Results.NotFound(new { message = "Comment not found." });
     }
 
-    private static async Task<IResult> CreateComment(CreateCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options)
+    private static async Task<IResult> CreateComment(CreateCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options) //abdo
     {
-        return null;
+        if (!(ObjectId.TryParse(request.AuthorId, out _) && ObjectId.TryParse(request.PostId, out _) && ((request.ParentId==null) ? true :ObjectId.TryParse(request.ParentId, out _))))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format."});
+        }
+        Comment comment = new Comment{
+            AuthorId = request.AuthorId,
+            PostId = request.PostId,
+            ParentId = request.ParentId,
+            Content = request.Content
+        };
+
+        await comments.InsertOneAsync(comment);
+        return Results.Created($"/comments/{comment.Id}", new { comment.Id});
     }
 
-    private static async Task<IResult> UpdateComment(string id, UpdateCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options)
+    private static async Task<IResult> UpdateComment(string id, UpdateCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options) //abdo
     {
         return null;
     }
