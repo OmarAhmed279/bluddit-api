@@ -79,6 +79,7 @@ public static class UserEndpoints
 
     private static async Task<IResult> GetById(string id, IMongoCollection<User> users)
     {
+        //TODO: don't send entire User object, sanitize it because not all information should be sent
         if (!ObjectId.TryParse(id, out _))
         {
             return Results.BadRequest(new { message = "Invalid ID format."});
