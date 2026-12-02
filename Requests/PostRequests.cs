@@ -6,7 +6,7 @@ namespace Bluddit.Api.Requests;
 public record CreatePostRequest
 {
     public required string CommunityId { get; init; }
-    
+    public required string AuthorId { get; init; }
     [StringLength(300, MinimumLength = 1)]
     public required string Title {get; init; }
     [StringLength(40000)]

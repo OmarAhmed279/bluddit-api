@@ -64,7 +64,23 @@ public static class CommunityEndpoints
 
     private static async Task<IResult> CreateCommunity(CreateCommunityRequest request, IMongoCollection<Community> communities, IOptions<JwtOptions> options)
     {
-        return null;
+        if (!ObjectId.TryParse(request.OwnerId, out _))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format."});
+        }
+        var exists = await communities.Find(x => x.Name == request.Name).AnyAsync();
+        if (exists)
+        {
+            return Results.Conflict(new { message = "Community already exists." });
+        }
+        Community community = new Community{
+            OwnerId = request.OwnerId,
+            Name = request.Name,
+            Description = request.Description
+        };
+
+        await communities.InsertOneAsync(community);
+        return Results.Created($"/communities/{community.Id}", new {community.Id});
     }
 
     private static async Task<IResult> UpdateCommunity(string id, UpdateCommunityRequest request, IMongoCollection<Community> communities, IOptions<JwtOptions> options)
