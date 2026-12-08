@@ -1,7 +1,6 @@
-using Bluddit.Api.Configurations;
+using System.Security.Claims;
 using Bluddit.Api.Models;
 using Bluddit.Api.Requests;
-using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -39,32 +38,78 @@ public static class VoteEndpoints
         return null;
     }
 
-    private static async Task<IResult> GetByPostId(IMongoCollection<Vote> votes)
+    private static async Task<IResult> GetByVoteId(IMongoCollection<Vote> votes)
     {
         return null;
     }
     
-    private static async Task<IResult> CreateVote(CreateVoteRequest request, IMongoCollection<Vote> votes, IOptions<JwtOptions> options)
+    private static async Task<IResult> CreateVote(CreateVoteRequest request, ClaimsPrincipal user, IMongoCollection<Vote> votes)
     {
-        return null;
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        if (!ObjectId.TryParse(request.PostId, out var _))
+        {
+            return Results.BadRequest(new { message = "Invalid post id format."});
+        }
+
+        if (request.Value != -1 && request.Value != 1)
+        {
+            return Results.BadRequest(new { message = "Invalid vote value." });
+        }
+
+        if (await votes.Find(x => x.Id == request.PostId).FirstOrDefaultAsync() == null)
+        {
+            return Results.NotFound(new { message = "Post not found." });
+        }
+        
+        Vote vote = new Vote{
+            UserId =  userId, 
+            PostId= request.PostId,
+            Value = request.Value
+        };
+        
+        //TODO: we should check if vote already exists (for all create endpoints too)
+        
+        await votes.InsertOneAsync(vote);
+        return Results.Created($"/comments/{vote.Id}", new { vote.Id });
     }
 
-    private static async Task<IResult> UpdateVote(string id, UpdateVoteRequest request, IMongoCollection<Vote> votes, IOptions<JwtOptions> options)
+    private static async Task<IResult> UpdateVote(string id, UpdateVoteRequest request, IMongoCollection<Vote> votes)
     {
         return null;
     }
     
-    private static async Task<IResult> DeleteVote(string id, DeleteVoteRequest request, IMongoCollection<Vote> votes, IOptions<JwtOptions> options)
+    private static async Task<IResult> DeleteVote(string id, ClaimsPrincipal user, IMongoCollection<Vote> votes)
     {
-        //TODO: actually add authorization check before deleting
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var isAdmin = user.IsInRole("admin");
+        
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+        
         if (!ObjectId.TryParse(id, out _))
         {
             return Results.BadRequest(new { message = "Invalid ID format."});
         }
-    
+        
+        var vote = votes.Find(x => x.Id == id).FirstOrDefault();
+
+        if (vote == null)
+        {
+            return Results.NotFound(new { message = "Vote not found." });
+        }
+        
+        if (!isAdmin && vote.UserId != userId)
+        {
+            return Results.Forbid();
+        }
+        
         var result = await votes.DeleteOneAsync(x => x.Id == id);
         return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Vote '{id}' not found." })
+            ? Results.NotFound(new { message = $"Vote '{id}' not found." }) //this is definitely unnecessary
             : Results.Ok(new { message = "Vote deleted successfully.", id });
     }
 }

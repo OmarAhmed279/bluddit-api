@@ -1,7 +1,6 @@
-using Bluddit.Api.Configurations;
+using System.Security.Claims;
 using Bluddit.Api.Models;
 using Bluddit.Api.Requests;
-using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -62,19 +61,22 @@ public static class CommunityEndpoints
             ? Results.Ok(new { message = "Community found.", result }) : Results.NotFound(new { message = "Community not found." });
     }
 
-    private static async Task<IResult> CreateCommunity(CreateCommunityRequest request, IMongoCollection<Community> communities, IOptions<JwtOptions> options)
+    private static async Task<IResult> CreateCommunity(CreateCommunityRequest request, ClaimsPrincipal user, IMongoCollection<Community> communities)
     {
-        if (!ObjectId.TryParse(request.OwnerId, out _))
-        {
-            return Results.BadRequest(new { message = "Invalid ID format."});
-        }
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+        
         var exists = await communities.Find(x => x.Name == request.Name).AnyAsync();
+        
         if (exists)
         {
             return Results.Conflict(new { message = "Community already exists." });
         }
+        
         Community community = new Community{
-            OwnerId = request.OwnerId,
+            OwnerId = userId,
             Name = request.Name,
             Description = request.Description
         };
@@ -83,22 +85,39 @@ public static class CommunityEndpoints
         return Results.Created($"/communities/{community.Id}", new {community.Id});
     }
 
-    private static async Task<IResult> UpdateCommunity(string id, UpdateCommunityRequest request, IMongoCollection<Community> communities, IOptions<JwtOptions> options)
+    private static async Task<IResult> UpdateCommunity(string id, UpdateCommunityRequest request, IMongoCollection<Community> communities)
     {
         return null;
     }
     
-    private static async Task<IResult> DeleteCommunity(string id, DeleteCommunityRequest request, IMongoCollection<Community> communities, IOptions<JwtOptions> options)
+    private static async Task<IResult> DeleteCommunity(string id, ClaimsPrincipal user, IMongoCollection<Community> communities)
     {
-        //TODO: actually add authorization check before deleting
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var isAdmin = user.IsInRole("admin");
+        
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+        
         if (!ObjectId.TryParse(id, out _))
         {
             return Results.BadRequest(new { message = "Invalid ID format."});
         }
-    
+        
+        var community = communities.Find(x => x.Id == id).FirstOrDefault();
+
+        if (community == null)
+        {
+            return Results.NotFound(new { message = "Community not found." });
+        }
+        
+        if (!isAdmin && community.OwnerId != userId)
+        {
+            return Results.Forbid();
+        }
+        
         var result = await communities.DeleteOneAsync(x => x.Id == id);
         return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Community '{id}' not found." })
+            ? Results.NotFound(new { message = $"Community '{id}' not found." }) //this is definitely unnecessary
             : Results.Ok(new { message = "Community deleted successfully.", id });
     }
 }

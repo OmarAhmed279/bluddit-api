@@ -1,7 +1,6 @@
-using Bluddit.Api.Configurations;
+using System.Security.Claims;
 using Bluddit.Api.Models;
 using Bluddit.Api.Requests;
-using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -37,6 +36,9 @@ public static class CommentEndpoints
                     case -1:
                         result.SortByDescending(x => x.Upvotes);
                         break;
+                    case null:
+                        result.SortBy(x => x.Upvotes);
+                        break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
                 }
@@ -50,6 +52,9 @@ public static class CommentEndpoints
                     case -1:
                         result.SortByDescending(x => x.Downvotes);
                         break;
+                    case null:
+                        result.SortBy(x => x.Downvotes);
+                        break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
                 }
@@ -62,6 +67,9 @@ public static class CommentEndpoints
                         break;
                     case -1:
                         result.SortByDescending(x => x.CreationDate);
+                        break;
+                    case null:
+                        result.SortBy(x => x.CreationDate);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
@@ -89,39 +97,80 @@ public static class CommentEndpoints
             ? Results.Ok(new { message = "Comment found.", result }) : Results.NotFound(new { message = "Comment not found." });
     }
 
-    private static async Task<IResult> CreateComment(CreateCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options) //abdo
+    private static async Task<IResult> CreateComment(CreateCommentRequest request, ClaimsPrincipal user, IMongoCollection<Comment> comments, IMongoCollection<Post> posts) //abdo
     {
-        if (!(ObjectId.TryParse(request.AuthorId, out _) && ObjectId.TryParse(request.PostId, out _) && ((request.ParentId==null) ? true :ObjectId.TryParse(request.ParentId, out _))))
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        if (!ObjectId.TryParse(request.PostId, out var _))
         {
-            return Results.BadRequest(new { message = "Invalid ID format."});
+            return Results.BadRequest(new { message = "Invalid post id format."});
         }
+
+        if (await posts.Find(x => x.Id == request.PostId).FirstOrDefaultAsync() == null)
+        {
+            return Results.NotFound(new { message = "Post not found." });
+        }
+        
+        if (request.ParentId != null)
+        {
+            if (!ObjectId.TryParse(request.ParentId, out var _))
+            {
+                return Results.BadRequest(new { message = "Invalid parent id format." });
+            }
+            
+            if (await comments.Find(x => x.Id == request.ParentId).FirstOrDefaultAsync() == null)
+            {
+                return Results.NotFound(new { message = "Parent comment not found." });
+            }
+        }
+        
         Comment comment = new Comment{
-            AuthorId = request.AuthorId,
+            AuthorId =  userId,
             PostId = request.PostId,
             ParentId = request.ParentId,
             Content = request.Content
         };
-
+        
         await comments.InsertOneAsync(comment);
-        return Results.Created($"/comments/{comment.Id}", new { comment.Id});
+        return Results.Created($"/comments/{comment.Id}", new { comment.Id });
     }
 
-    private static async Task<IResult> UpdateComment(string id, UpdateCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options) //abdo
+    private static async Task<IResult> UpdateComment(string id, UpdateCommentRequest request, IMongoCollection<Comment> comments) //abdo
     {
         return null;
     }
     
-    private static async Task<IResult> DeleteComment(string id, DeleteCommentRequest request, IMongoCollection<Comment> comments, IOptions<JwtOptions> options)
+    private static async Task<IResult> DeleteComment(string id, ClaimsPrincipal user, IMongoCollection<Comment> comments)
     {
-        //TODO: actually add authorization check before deleting
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var isAdmin = user.IsInRole("admin");
+        
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+        
         if (!ObjectId.TryParse(id, out _))
         {
             return Results.BadRequest(new { message = "Invalid ID format."});
         }
-    
+        
+        var comment = comments.Find(x => x.Id == id).FirstOrDefault();
+
+        if (comment == null)
+        {
+            return Results.NotFound(new { message = "Comment not found." });
+        }
+        
+        if (!isAdmin && comment.AuthorId != userId)
+        {
+            return Results.Forbid();
+        }
+        
         var result = await comments.DeleteOneAsync(x => x.Id == id);
         return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Comment '{id}' not found." })
+            ? Results.NotFound(new { message = $"Comment '{id}' not found." }) //this is definitely unnecessary
             : Results.Ok(new { message = "Comment deleted successfully.", id });
     }
 }

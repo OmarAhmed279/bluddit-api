@@ -65,9 +65,12 @@ builder.Services.AddAuthorization();
 
 builder.Services.AddOpenApi();
 
+builder.Services.AddValidation();
+
 var app = builder.Build();
 
 app.UseHttpsRedirection();
+
 app.UseAuthentication();
 app.UseAuthorization();
 

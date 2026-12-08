@@ -1,7 +1,5 @@
-using Bluddit.Api.Configurations;
 using Bluddit.Api.Models;
 using Bluddit.Api.Requests;
-using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using System.Security.Claims;
@@ -39,6 +37,9 @@ public static class PostEndpoints
                     case -1:
                         result.SortByDescending(x => x.Upvotes);
                         break;
+                    case null:
+                        result.SortBy(x => x.Upvotes);
+                        break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
                 }
@@ -52,6 +53,9 @@ public static class PostEndpoints
                     case -1:
                         result.SortByDescending(x => x.Downvotes);
                         break;
+                    case null:
+                        result.SortBy(x => x.Downvotes);
+                        break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
                 }
@@ -64,6 +68,9 @@ public static class PostEndpoints
                         break;
                     case -1:
                         result.SortByDescending(x => x.CreationDate);
+                        break;
+                    case null:
+                        result.SortBy(x => x.CreationDate);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
@@ -96,29 +103,28 @@ public static class PostEndpoints
         return null;
     }
     
-    private static async Task<IResult> CreatePost(CreatePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
+    private static async Task<IResult> CreatePost(CreatePostRequest request, ClaimsPrincipal user, IMongoCollection<Post> posts, IMongoCollection<Community> communities, IMongoCollection<User> users)
     {
-            // Get the authenticated user's ID from the JWT claims
-        var userId = context.User.FindFirstValue(
-            ClaimTypes.NameIdentifier);
+        // Get the authenticated user's ID from the JWT claims
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
-        if (string.IsNullOrEmpty(userId))
+        if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
         // Validate community ID
         if (!ObjectId.TryParse(request.CommunityId, out _))
             return Results.BadRequest( new { message = "Invalid community ID format." });
 
-        // Validate input
-        if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Body))
+        // request record is what should validates input -> /Requests/CreatePostRequest
+        /*if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Body))
         {
             return Results.BadRequest( new { message = "Title and body are required." });
-        }
+        }*/
 
-        if (request.Title.Length > 300 || request.Body.Length > 40000)
+        /*if (request.Title.Length > 300 || request.Body.Length > 40000)
         {
             return Results.BadRequest( new { message = "Title or body exceeds the allowed length." });
-        }
+        }*/
 
         // Check whether the community exists
         var community = await communities.Find(x => x.Id == request.CommunityId).FirstOrDefaultAsync();
@@ -126,7 +132,9 @@ public static class PostEndpoints
         if (community == null)
             return Results.NotFound(new { message = "Community not found." });
 
-        var isMember = user.CommunityMemberships?.Any(m => m.CommunityId == request.CommunityId) ?? false;
+        var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
+        
+        var isMember = userEntity.CommunityMemberships?.Any(x => x.CommunityId == request.CommunityId) ?? false;
 
         if (!isMember)
             return Results.Forbid();
@@ -136,23 +144,21 @@ public static class PostEndpoints
         {
             AuthorId = userId,
             CommunityId = request.CommunityId,
-            Title = request.Title.Trim(),
+            Title = request.Title,
             Content = request.Body,
-            Upvotes = 0,
-            Downvotes = 0,
-            CreationDate = DateTime.UtcNow
         };
 
         await posts.InsertOneAsync(post);
 
-        return Results.Created($"/posts/{post.Id}",new
+        return Results.Created($"/posts/{post.Id}", new
         {
             message = "Post created successfully.",
             post
         });
     }
 
-    private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
+    //TODO: fix your endpoints, i fixed the one above
+    private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, IMongoCollection<Post> posts)
     {
         var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -200,7 +206,7 @@ public static class PostEndpoints
         return Results.Ok(new { message = "Post updated successfully." });
     }
     
-    private static async Task<IResult> DeletePost(string id, IMongoCollection<Post> posts, IOptions<JwtOptions> options)
+    private static async Task<IResult> DeletePost(string id, IMongoCollection<Post> posts)
     {
         // Get authenticated user ID from JWT
         var userId = context.User.FindFirstValue(

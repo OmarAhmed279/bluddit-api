@@ -1,7 +1,6 @@
-using Bluddit.Api.Configurations;
+using System.Security.Claims;
 using Bluddit.Api.Models;
 using Bluddit.Api.Requests;
-using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -37,6 +36,9 @@ public static class UserEndpoints
                     case -1:
                         result.SortByDescending(x => x.Karma);
                         break;
+                    case null:
+                        result.SortBy(x => x.Karma);
+                        break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
                 }
@@ -50,6 +52,9 @@ public static class UserEndpoints
                     case -1:
                         result.SortByDescending(x => x.Username);
                         break;
+                    case null:
+                        result.SortBy(x => x.Username);
+                        break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
                 }
@@ -62,6 +67,9 @@ public static class UserEndpoints
                         break;
                     case -1:
                         result.SortByDescending(x => x.CreationDate);
+                        break;
+                    case null:
+                        result.SortBy(x => x.CreationDate);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format."});
@@ -95,22 +103,32 @@ public static class UserEndpoints
         return null;
     }
     
-    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, IMongoCollection<User> users, IOptions<JwtOptions> options)
+    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, IMongoCollection<User> users)
     {
         return null;
     }
     
-    private static async Task<IResult> DeleteUser(string id, DeleteUserRequest request, IMongoCollection<User> users, IOptions<JwtOptions> options)
+    private static async Task<IResult> DeleteUser(string id, ClaimsPrincipal user, IMongoCollection<User> users)
     {
-        //TODO: actually add authorization check before deleting
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var isAdmin = user.IsInRole("admin");
+        
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+        
         if (!ObjectId.TryParse(id, out _))
         {
             return Results.BadRequest(new { message = "Invalid ID format."});
         }
-    
+        
+        if (!isAdmin && userId != id)
+        {
+            return Results.Forbid();
+        }
+        
         var result = await users.DeleteOneAsync(x => x.Id == id);
         return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"user '{id}' not found." })
-            : Results.Ok(new { message = "user deleted successfully.", id });
+            ? Results.NotFound(new { message = $"Comment '{id}' not found." }) //this is definitely unnecessary
+            : Results.Ok(new { message = "Comment deleted successfully.", id });
     }
 }

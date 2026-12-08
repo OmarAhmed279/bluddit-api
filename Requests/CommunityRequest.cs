@@ -1,10 +1,11 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace Bluddit.Api.Requests;
 
 public record CreateCommunityRequest()
 {
-    public required string OwnerId { get; init; }
+    [Required, StringLength(100, MinimumLength = 1)]
     public required string Name { get; init; }
-    public required string? Description { get; init; }
+    public string? Description { get; init; }
 }
-public record DeleteCommunityRequest();
 public record UpdateCommunityRequest();
