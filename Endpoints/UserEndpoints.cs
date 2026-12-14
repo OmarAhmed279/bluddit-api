@@ -15,10 +15,11 @@ public static class UserEndpoints
         //public
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
-        group.MapGet("/{id}/vote", GetVoteByUserId);
+        //group.MapGet("/{id}/vote", GetVoteByUserId);
         
         //private
         group.MapPut("/{id}", UpdateUser).RequireAuthorization();
+        group.MapPut("/{id}/password", ChangePassword).RequireAuthorization();
         group.MapDelete("/{id}", DeleteUser).RequireAuthorization();
     }
 
@@ -98,16 +99,93 @@ public static class UserEndpoints
             ? Results.Ok(new { message = "User found.", result }) : Results.NotFound(new { message = "User not found." });
     }
 
-    private static async Task<IResult> GetVoteByUserId(string id, IMongoCollection<User> users)
+    /*private static async Task<IResult> GetVoteByUserId(string id, IMongoCollection<User> users)
     {
         return null;
-    }
+    }*/
     
-    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, IMongoCollection<User> users)
+    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, ClaimsPrincipal user, IMongoCollection<User> users)
+{
+    var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+    var isAdmin = user.IsInRole("admin");
+
+    if (string.IsNullOrWhiteSpace(userId))
+        return Results.Unauthorized();
+
+    if (!ObjectId.TryParse(id, out _))
+        return Results.BadRequest(new { message = "Invalid ID format." });
+
+    if (!isAdmin && userId != id)
+        return Results.Forbid();
+
+    var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
+
+    if (existingUser == null)
+        return Results.NotFound(new { message = "User not found." });
+
+    var username = request.Username.Trim();
+
+    if (string.IsNullOrWhiteSpace(username))
+        return Results.BadRequest(new { message = "Username cannot be empty." });
+
+    if (request.Biography?.Length > 500)
+        return Results.BadRequest(new { message = "Biography cannot exceed 500 characters." });
+
+    var usernameExists = await users.Find(x => x.Username.ToLower() == username.ToLower() && x.Id != id).AnyAsync();
+
+    if (usernameExists)
+        return Results.Conflict(new { message = "Username is already taken." });
+
+    var biography = string.IsNullOrWhiteSpace(request.Biography)? null : request.Biography.Trim();
+
+    var update = Builders<User>.Update.Set(x => x.Username, username).Set(x => x.Biography, biography);
+
+    await users.UpdateOneAsync(x => x.Id == id, update);
+
+    return Results.Ok(new
     {
-        return null;
-    }
+        message = "User updated successfully.",
+        userId = id,
+        username,
+        biography
+    });
+}
     
+    private static async Task<IResult> ChangePassword(string id, ChangePasswordRequest request, ClaimsPrincipal user, IMongoCollection<User> users)
+{
+    var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+    if (string.IsNullOrWhiteSpace(userId))
+        return Results.Unauthorized();
+
+    if (!ObjectId.TryParse(id, out _))
+        return Results.BadRequest(new { message = "Invalid ID format." });
+
+    if (userId != id)
+        return Results.Forbid();
+
+    if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
+        return Results.BadRequest(new { message = "New password must be at least 8 characters." });
+
+    var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
+
+    if (existingUser == null)
+        return Results.NotFound(new { message = "User not found." });
+
+    // Verify the current password using your existing password-hashing mechanism.
+    if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, existingUser.PasswordHash))
+        return Results.BadRequest(new { message = "Current password is incorrect." });
+
+    // Hash the new password before saving it.
+    var newPasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+
+    var update = Builders<User>.Update.Set(x => x.PasswordHash, newPasswordHash);
+
+    await users.UpdateOneAsync(x => x.Id == id, update);
+
+    return Results.Ok(new { message = "Password changed successfully." });
+}
+
     private static async Task<IResult> DeleteUser(string id, ClaimsPrincipal user, IMongoCollection<User> users)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);

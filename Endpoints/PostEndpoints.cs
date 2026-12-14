@@ -3,6 +3,7 @@ using Bluddit.Api.Requests;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 namespace Bluddit.Api.Endpoints;
 
 public static class PostEndpoints
@@ -12,10 +13,11 @@ public static class PostEndpoints
         var group = app.MapGroup("/posts"); // 
         
         //public
-        //TODO: make GetAllPostsForUser, GetPostByName(Search)
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
-        group.MapGet("/{id}/vote", GetVoteByPostId);
+        group.MapGet("/user/{userId}", GetAllPostsForUser);
+        group.MapGet("/search", GetPostByName);
+        //group.MapGet("/{id}/vote", GetVoteByPostId);
         
         //private
         group.MapPost("/", CreatePost).RequireAuthorization();
@@ -98,11 +100,55 @@ public static class PostEndpoints
             ? Results.Ok(new { message = "Posts found.", result }) : Results.NotFound(new { message = "Posts not found." });
     }
 
-    private static async Task<IResult> GetVoteByPostId(string id, IMongoCollection<Post> posts)
+    /*private static async Task<IResult> GetVoteByPostId(string id, IMongoCollection<Post> posts)
     {
         return null;
-    }
+    }*/
     
+    private static async Task<IResult> GetAllPostsForUser(string userId, int? num, IMongoCollection<Post> posts)
+{
+    if (!ObjectId.TryParse(userId, out _))
+        return Results.BadRequest(new { message = "Invalid user ID format." });
+
+    if (num.HasValue && num.Value <= 0)
+        return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
+
+    var filter = Builders<Post>.Filter.Eq(x => x.AuthorId, userId);
+
+    IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
+
+    if (num.HasValue)
+        query = query.Limit(num.Value);
+
+    var result = await query.ToListAsync();
+
+    return Results.Ok(result);
+}
+
+    private static async Task<IResult> GetPostByName(string name, int? num, IMongoCollection<Post> posts)
+{
+    if (string.IsNullOrWhiteSpace(name))
+        return Results.BadRequest(new { message = "Search term cannot be empty." });
+
+    if (num.HasValue && num.Value <= 0)
+        return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
+
+    // Escape special regex characters so the input is treated as plain text.
+    var searchPattern = new BsonRegularExpression(Regex.Escape(name.Trim()), "i");
+
+    var filter = Builders<Post>.Filter.Regex(x => x.Title, searchPattern);
+
+    IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
+
+    if (num.HasValue)
+        query = query.Limit(num.Value);
+
+    var result = await query.ToListAsync();
+
+
+    return Results.Ok(result);
+}
+
     private static async Task<IResult> CreatePost(CreatePostRequest request, ClaimsPrincipal user, IMongoCollection<Post> posts, IMongoCollection<Community> communities, IMongoCollection<User> users)
     {
         // Get the authenticated user's ID from the JWT claims
@@ -158,9 +204,9 @@ public static class PostEndpoints
     }
 
     //TODO: fix your endpoints, i fixed the one above
-    private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, IMongoCollection<Post> posts)
+    private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request,ClaimsPrincipal user, IMongoCollection<Post> posts)
     {
-        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (string.IsNullOrEmpty(userId))
             return Results.Unauthorized();
@@ -206,10 +252,10 @@ public static class PostEndpoints
         return Results.Ok(new { message = "Post updated successfully." });
     }
     
-    private static async Task<IResult> DeletePost(string id, IMongoCollection<Post> posts)
+    private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, IMongoCollection<Post> posts, IMongoCollection<Community> communities)
     {
         // Get authenticated user ID from JWT
-        var userId = context.User.FindFirstValue(
+        var userId = user.FindFirstValue(
             ClaimTypes.NameIdentifier);
 
         if (string.IsNullOrEmpty(userId))
