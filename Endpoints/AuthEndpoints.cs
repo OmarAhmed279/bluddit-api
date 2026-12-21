@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Bluddit.Api.Models;
 using Bluddit.Api.Auth;
 using Bluddit.Api.Configurations;
@@ -13,6 +14,7 @@ public static class AuthEndpoints
     {
         app.MapPost("/users", Register);
         app.MapPost("auth/login", Login);
+        app.MapPost("auth", CheckAuth).RequireAuthorization();
     }
 
     private static async Task<IResult> Register(RegisterRequest request, IMongoCollection<User> users)
@@ -22,19 +24,20 @@ public static class AuthEndpoints
         {
             return Results.Conflict(new { message = "Username already exists." });
         }
-    
+
         var user = new User
         {
             Username = request.Username,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
         };
-    
+
         await users.InsertOneAsync(user);
-    
+
         return Results.Created($"/users/{user.Id}", new { user.Id, user.Username });
     }
 
-    private static async Task<IResult> Login(LoginRequest request, IMongoCollection<User> users, IOptions<JwtOptions> options)
+    private static async Task<IResult> Login(LoginRequest request, IMongoCollection<User> users,
+        IOptions<JwtOptions> options)
     {
         var user = await users.Find(x => x.Username == request.Username).FirstOrDefaultAsync();
 
@@ -42,7 +45,12 @@ public static class AuthEndpoints
         {
             return Results.Unauthorized();
         }
-    
+
         return Results.Ok(new { token = TokenService.CreateToken(user, options.Value.Secret) });
+    }
+
+    private static async Task<IResult> CheckAuth()
+    {
+        return Results.Ok();
     }
 }

@@ -4,6 +4,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
+
 namespace Bluddit.Api.Endpoints;
 
 public static class PostEndpoints
@@ -11,14 +12,13 @@ public static class PostEndpoints
     public static void MapPostEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/posts"); // 
-        
+
         //public
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
-        group.MapGet("/user/{userId}", GetAllPostsForUser);
         group.MapGet("/search", GetPostByName);
-        //group.MapGet("/{id}/vote", GetVoteByPostId);
-        
+        group.MapGet("/{id}/votes", GetVotesByPostId);
+
         //private
         group.MapPost("/", CreatePost).RequireAuthorization();
         group.MapPut("/{id}", UpdatePost).RequireAuthorization();
@@ -43,8 +43,9 @@ public static class PostEndpoints
                         result.SortBy(x => x.Upvotes);
                         break;
                     default:
-                        return Results.BadRequest(new { message = "Invalid order format."});
+                        return Results.BadRequest(new { message = "Invalid order format." });
                 }
+
                 break;
             case "downvotes":
                 switch (order)
@@ -59,8 +60,9 @@ public static class PostEndpoints
                         result.SortBy(x => x.Downvotes);
                         break;
                     default:
-                        return Results.BadRequest(new { message = "Invalid order format."});
+                        return Results.BadRequest(new { message = "Invalid order format." });
                 }
+
                 break;
             case "date":
                 switch (order)
@@ -75,13 +77,14 @@ public static class PostEndpoints
                         result.SortBy(x => x.CreationDate);
                         break;
                     default:
-                        return Results.BadRequest(new { message = "Invalid order format."});
+                        return Results.BadRequest(new { message = "Invalid order format." });
                 }
+
                 break;
             case null:
                 break;
             default:
-                return Results.BadRequest(new { message = "Invalid sort format."});
+                return Results.BadRequest(new { message = "Invalid sort format." });
         }
 
         var output = await result.Limit(num).ToListAsync();
@@ -92,64 +95,46 @@ public static class PostEndpoints
     {
         if (!ObjectId.TryParse(id, out _))
         {
-            return Results.BadRequest(new { message = "Invalid ID format."});
+            return Results.BadRequest(new { message = "Invalid ID format." });
         }
-        
+
         var result = await posts.Find(x => x.Id == id).FirstOrDefaultAsync();
         return result != null
-            ? Results.Ok(new { message = "Posts found.", result }) : Results.NotFound(new { message = "Posts not found." });
+            ? Results.Ok(new { message = "Posts found.", result })
+            : Results.NotFound(new { message = "Posts not found." });
     }
 
-    /*private static async Task<IResult> GetVoteByPostId(string id, IMongoCollection<Post> posts)
+    private static async Task<IResult> GetVotesByPostId(string id, IMongoCollection<Post> posts)
     {
         return null;
-    }*/
-    
-    private static async Task<IResult> GetAllPostsForUser(string userId, int? num, IMongoCollection<Post> posts)
-{
-    if (!ObjectId.TryParse(userId, out _))
-        return Results.BadRequest(new { message = "Invalid user ID format." });
-
-    if (num.HasValue && num.Value <= 0)
-        return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
-
-    var filter = Builders<Post>.Filter.Eq(x => x.AuthorId, userId);
-
-    IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
-
-    if (num.HasValue)
-        query = query.Limit(num.Value);
-
-    var result = await query.ToListAsync();
-
-    return Results.Ok(result);
-}
+    }
 
     private static async Task<IResult> GetPostByName(string name, int? num, IMongoCollection<Post> posts)
-{
-    if (string.IsNullOrWhiteSpace(name))
-        return Results.BadRequest(new { message = "Search term cannot be empty." });
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return Results.BadRequest(new { message = "Search term cannot be empty." });
 
-    if (num.HasValue && num.Value <= 0)
-        return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
+        if (num.HasValue && num.Value <= 0)
+            return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
 
-    // Escape special regex characters so the input is treated as plain text.
-    var searchPattern = new BsonRegularExpression(Regex.Escape(name.Trim()), "i");
+        // Escape special regex characters so the input is treated as plain text.
+        var searchPattern = new BsonRegularExpression(Regex.Escape(name.Trim()), "i");
 
-    var filter = Builders<Post>.Filter.Regex(x => x.Title, searchPattern);
+        var filter = Builders<Post>.Filter.Regex(x => x.Title, searchPattern);
 
-    IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
+        IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
 
-    if (num.HasValue)
-        query = query.Limit(num.Value);
+        if (num.HasValue)
+            query = query.Limit(num.Value);
 
-    var result = await query.ToListAsync();
+        var result = await query.ToListAsync();
 
 
-    return Results.Ok(result);
-}
+        return Results.Ok(result);
+    }
 
-    private static async Task<IResult> CreatePost(CreatePostRequest request, ClaimsPrincipal user, IMongoCollection<Post> posts, IMongoCollection<Community> communities, IMongoCollection<User> users)
+    private static async Task<IResult> CreatePost(CreatePostRequest request, ClaimsPrincipal user,
+        IMongoCollection<Post> posts, IMongoCollection<Community> communities, IMongoCollection<User> users)
     {
         // Get the authenticated user's ID from the JWT claims
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -159,7 +144,7 @@ public static class PostEndpoints
 
         // Validate community ID
         if (!ObjectId.TryParse(request.CommunityId, out _))
-            return Results.BadRequest( new { message = "Invalid community ID format." });
+            return Results.BadRequest(new { message = "Invalid community ID format." });
 
         // request record is what should validates input -> /Requests/CreatePostRequest
         /*if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Body))
@@ -179,7 +164,7 @@ public static class PostEndpoints
             return Results.NotFound(new { message = "Community not found." });
 
         var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
-        
+
         var isMember = userEntity.CommunityMemberships?.Any(x => x.CommunityId == request.CommunityId) ?? false;
 
         if (!isMember)
@@ -203,8 +188,8 @@ public static class PostEndpoints
         });
     }
 
-    //TODO: fix your endpoints, i fixed the one above
-    private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request,ClaimsPrincipal user, IMongoCollection<Post> posts)
+    private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, ClaimsPrincipal user,
+        IMongoCollection<Post> posts)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -251,8 +236,9 @@ public static class PostEndpoints
 
         return Results.Ok(new { message = "Post updated successfully." });
     }
-    
-    private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, IMongoCollection<Post> posts, IMongoCollection<Community> communities)
+
+    private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, IMongoCollection<Post> posts,
+        IMongoCollection<Community> communities)
     {
         // Get authenticated user ID from JWT
         var userId = user.FindFirstValue(

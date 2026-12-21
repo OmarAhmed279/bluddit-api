@@ -11,7 +11,7 @@ public static class TokenService
     public static string CreateToken(User user, string secret)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret));
-        
+
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id),
@@ -20,7 +20,7 @@ public static class TokenService
 
         if (user.IsAdministrator)
             claims.Add(new Claim(ClaimTypes.Role, "admin"));
-        
+
         var descriptor = new SecurityTokenDescriptor
         {
             Subject = new ClaimsIdentity(claims),

@@ -11,12 +11,13 @@ public static class UserEndpoints
     public static void MapUserEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/users");
-        
+
         //public
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
-        //group.MapGet("/{id}/vote", GetVoteByUserId);
-        
+        group.MapGet("/{id}/votes", GetVotesByUserId);
+        group.MapGet("/{id}/posts", GetPostsById);
+
         //private
         group.MapPut("/{id}", UpdateUser).RequireAuthorization();
         group.MapPut("/{id}/password", ChangePassword).RequireAuthorization();
@@ -41,8 +42,9 @@ public static class UserEndpoints
                         result.SortBy(x => x.Karma);
                         break;
                     default:
-                        return Results.BadRequest(new { message = "Invalid order format."});
+                        return Results.BadRequest(new { message = "Invalid order format." });
                 }
+
                 break;
             case "username":
                 switch (order)
@@ -57,8 +59,9 @@ public static class UserEndpoints
                         result.SortBy(x => x.Username);
                         break;
                     default:
-                        return Results.BadRequest(new { message = "Invalid order format."});
+                        return Results.BadRequest(new { message = "Invalid order format." });
                 }
+
                 break;
             case "date":
                 switch (order)
@@ -73,13 +76,14 @@ public static class UserEndpoints
                         result.SortBy(x => x.CreationDate);
                         break;
                     default:
-                        return Results.BadRequest(new { message = "Invalid order format."});
+                        return Results.BadRequest(new { message = "Invalid order format." });
                 }
+
                 break;
             case null:
                 break;
             default:
-                return Results.BadRequest(new { message = "Invalid sort format."});
+                return Results.BadRequest(new { message = "Invalid sort format." });
         }
 
         var output = await result.Limit(num).ToListAsync();
@@ -91,119 +95,142 @@ public static class UserEndpoints
         //TODO: don't send entire User object, sanitize it because not all information should be sent
         if (!ObjectId.TryParse(id, out _))
         {
-            return Results.BadRequest(new { message = "Invalid ID format."});
+            return Results.BadRequest(new { message = "Invalid ID format." });
         }
-        
+
         var result = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
         return result != null
-            ? Results.Ok(new { message = "User found.", result }) : Results.NotFound(new { message = "User not found." });
+            ? Results.Ok(new { message = "User found.", result })
+            : Results.NotFound(new { message = "User not found." });
     }
 
-    /*private static async Task<IResult> GetVoteByUserId(string id, IMongoCollection<User> users)
+    private static async Task<IResult> GetVotesByUserId(string id, IMongoCollection<User> users)
     {
         return null;
-    }*/
-    
-    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, ClaimsPrincipal user, IMongoCollection<User> users)
-{
-    var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
-    var isAdmin = user.IsInRole("admin");
+    }
 
-    if (string.IsNullOrWhiteSpace(userId))
-        return Results.Unauthorized();
-
-    if (!ObjectId.TryParse(id, out _))
-        return Results.BadRequest(new { message = "Invalid ID format." });
-
-    if (!isAdmin && userId != id)
-        return Results.Forbid();
-
-    var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
-
-    if (existingUser == null)
-        return Results.NotFound(new { message = "User not found." });
-
-    var username = request.Username.Trim();
-
-    if (string.IsNullOrWhiteSpace(username))
-        return Results.BadRequest(new { message = "Username cannot be empty." });
-
-    if (request.Biography?.Length > 500)
-        return Results.BadRequest(new { message = "Biography cannot exceed 500 characters." });
-
-    var usernameExists = await users.Find(x => x.Username.ToLower() == username.ToLower() && x.Id != id).AnyAsync();
-
-    if (usernameExists)
-        return Results.Conflict(new { message = "Username is already taken." });
-
-    var biography = string.IsNullOrWhiteSpace(request.Biography)? null : request.Biography.Trim();
-
-    var update = Builders<User>.Update.Set(x => x.Username, username).Set(x => x.Biography, biography);
-
-    await users.UpdateOneAsync(x => x.Id == id, update);
-
-    return Results.Ok(new
+    private static async Task<IResult> GetPostsById(string id, int? num, IMongoCollection<Post> posts)
     {
-        message = "User updated successfully.",
-        userId = id,
-        username,
-        biography
-    });
-}
-    
-    private static async Task<IResult> ChangePassword(string id, ChangePasswordRequest request, ClaimsPrincipal user, IMongoCollection<User> users)
-{
-    var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid user ID format." });
 
-    if (string.IsNullOrWhiteSpace(userId))
-        return Results.Unauthorized();
+        if (num.HasValue && num.Value <= 0)
+            return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
 
-    if (!ObjectId.TryParse(id, out _))
-        return Results.BadRequest(new { message = "Invalid ID format." });
+        var filter = Builders<Post>.Filter.Eq(x => x.AuthorId, id);
 
-    if (userId != id)
-        return Results.Forbid();
+        IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
 
-    if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
-        return Results.BadRequest(new { message = "New password must be at least 8 characters." });
+        if (num.HasValue)
+            query = query.Limit(num.Value);
 
-    var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
+        var result = await query.ToListAsync();
 
-    if (existingUser == null)
-        return Results.NotFound(new { message = "User not found." });
+        return Results.Ok(result);
+    }
 
-    // Verify the current password using your existing password-hashing mechanism.
-    if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, existingUser.PasswordHash))
-        return Results.BadRequest(new { message = "Current password is incorrect." });
+    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, ClaimsPrincipal user,
+        IMongoCollection<User> users)
+    {
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var isAdmin = user.IsInRole("admin");
 
-    // Hash the new password before saving it.
-    var newPasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
 
-    var update = Builders<User>.Update.Set(x => x.PasswordHash, newPasswordHash);
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid ID format." });
 
-    await users.UpdateOneAsync(x => x.Id == id, update);
+        if (!isAdmin && userId != id)
+            return Results.Forbid();
 
-    return Results.Ok(new { message = "Password changed successfully." });
-}
+        var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
+
+        if (existingUser == null)
+            return Results.NotFound(new { message = "User not found." });
+
+        var username = request.Username.Trim();
+
+        if (string.IsNullOrWhiteSpace(username))
+            return Results.BadRequest(new { message = "Username cannot be empty." });
+
+        if (request.Biography?.Length > 500)
+            return Results.BadRequest(new { message = "Biography cannot exceed 500 characters." });
+
+        var usernameExists = await users.Find(x => x.Username.ToLower() == username.ToLower() && x.Id != id).AnyAsync();
+
+        if (usernameExists)
+            return Results.Conflict(new { message = "Username is already taken." });
+
+        var biography = string.IsNullOrWhiteSpace(request.Biography) ? null : request.Biography.Trim();
+
+        var update = Builders<User>.Update.Set(x => x.Username, username).Set(x => x.Biography, biography);
+
+        await users.UpdateOneAsync(x => x.Id == id, update);
+
+        return Results.Ok(new
+        {
+            message = "User updated successfully.",
+            userId = id,
+            username,
+            biography
+        });
+    }
+
+    private static async Task<IResult> ChangePassword(string id, ChangePasswordRequest request, ClaimsPrincipal user,
+        IMongoCollection<User> users)
+    {
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid ID format." });
+
+        if (userId != id)
+            return Results.Forbid();
+
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
+            return Results.BadRequest(new { message = "New password must be at least 8 characters." });
+
+        var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
+
+        if (existingUser == null)
+            return Results.NotFound(new { message = "User not found." });
+
+        // Verify the current password using your existing password-hashing mechanism.
+        if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, existingUser.PasswordHash))
+            return Results.BadRequest(new { message = "Current password is incorrect." });
+
+        // Hash the new password before saving it.
+        var newPasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+
+        var update = Builders<User>.Update.Set(x => x.PasswordHash, newPasswordHash);
+
+        await users.UpdateOneAsync(x => x.Id == id, update);
+
+        return Results.Ok(new { message = "Password changed successfully." });
+    }
 
     private static async Task<IResult> DeleteUser(string id, ClaimsPrincipal user, IMongoCollection<User> users)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
-        
+
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
-        
+
         if (!ObjectId.TryParse(id, out _))
         {
-            return Results.BadRequest(new { message = "Invalid ID format."});
+            return Results.BadRequest(new { message = "Invalid ID format." });
         }
-        
+
         if (!isAdmin && userId != id)
         {
             return Results.Forbid();
         }
-        
+
         var result = await users.DeleteOneAsync(x => x.Id == id);
         return result.DeletedCount == 0
             ? Results.NotFound(new { message = $"Comment '{id}' not found." }) //this is definitely unnecessary

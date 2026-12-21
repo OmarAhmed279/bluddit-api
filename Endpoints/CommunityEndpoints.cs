@@ -11,18 +11,19 @@ public static class CommunityEndpoints
     public static void MapCommunityEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/communities");
-        
+
         //public
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
-        
+
         //private
         group.MapPost("/", CreateCommunity).RequireAuthorization();
         group.MapPut("/{id}", UpdateCommunity).RequireAuthorization();
         group.MapDelete("/{id}", DeleteCommunity).RequireAuthorization();
     }
 
-    private static async Task<IResult> GetAll(string? sortBy, int? order, int? num, IMongoCollection<Community> communities)
+    private static async Task<IResult> GetAll(string? sortBy, int? order, int? num,
+        IMongoCollection<Community> communities)
     {
         var result = communities.Find(x => true);
         if (sortBy == "name")
@@ -38,11 +39,10 @@ public static class CommunityEndpoints
                 default:
                     return Results.BadRequest(new { message = "Invalid order format." });
             }
-            
         }
         else if (sortBy != null)
         {
-            return Results.BadRequest(new {message = "Bad SortBy format."});
+            return Results.BadRequest(new { message = "Bad SortBy format." });
         }
 
         var output = await result.Limit(num).ToListAsync();
@@ -53,68 +53,103 @@ public static class CommunityEndpoints
     {
         if (!ObjectId.TryParse(id, out _))
         {
-            return Results.BadRequest(new { message = "Invalid ID format."});
+            return Results.BadRequest(new { message = "Invalid ID format." });
         }
-        
+
         var result = await communities.Find(x => x.Id == id).FirstOrDefaultAsync();
         return result != null
-            ? Results.Ok(new { message = "Community found.", result }) : Results.NotFound(new { message = "Community not found." });
+            ? Results.Ok(new { message = "Community found.", result })
+            : Results.NotFound(new { message = "Community not found." });
     }
 
-    private static async Task<IResult> CreateCommunity(CreateCommunityRequest request, ClaimsPrincipal user, IMongoCollection<Community> communities)
+    private static async Task<IResult> CreateCommunity(CreateCommunityRequest request, ClaimsPrincipal user,
+        IMongoCollection<Community> communities)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
-        
+
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
-        
+
         var exists = await communities.Find(x => x.Name == request.Name).AnyAsync();
-        
+
         if (exists)
         {
             return Results.Conflict(new { message = "Community already exists." });
         }
-        
-        Community community = new Community{
+
+        Community community = new Community
+        {
             OwnerId = userId,
             Name = request.Name,
             Description = request.Description
         };
 
         await communities.InsertOneAsync(community);
-        return Results.Created($"/communities/{community.Id}", new {community.Id});
+        return Results.Created($"/communities/{community.Id}", new { community.Id });
     }
 
-    private static async Task<IResult> UpdateCommunity(string id, UpdateCommunityRequest request, IMongoCollection<Community> communities)
+    private static async Task<IResult> UpdateCommunity(string id, ClaimsPrincipal user, UpdateCommunityRequest request,
+        IMongoCollection<Community> communities)
     {
-        return null;
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        if (!ObjectId.TryParse(id, out var _))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format." });
+        }
+
+        var community = await communities.Find(x => x.Id == id).FirstOrDefaultAsync();
+        if (community == null)
+        {
+            return Results.NotFound(new { message = "Community not found." });
+        }
+
+        if (community.OwnerId != userId)
+        {
+            return Results.Forbid();
+        }
+
+        if (request.Name == null && request.Description == null)
+        {
+            return Results.BadRequest(new { message = "Update Request is empty." });
+        }
+
+        community.Name = request.Name ?? community.Name;
+        community.Description = request.Description ?? community.Description;
+        
+        await communities.ReplaceOneAsync(x => x.Id == community.Id, community);
+
+        return Results.Ok();
     }
-    
-    private static async Task<IResult> DeleteCommunity(string id, ClaimsPrincipal user, IMongoCollection<Community> communities)
+
+    private static async Task<IResult> DeleteCommunity(string id, ClaimsPrincipal user,
+        IMongoCollection<Community> communities)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
-        
+
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
-        
+
         if (!ObjectId.TryParse(id, out _))
         {
-            return Results.BadRequest(new { message = "Invalid ID format."});
+            return Results.BadRequest(new { message = "Invalid ID format." });
         }
-        
+
         var community = communities.Find(x => x.Id == id).FirstOrDefault();
 
         if (community == null)
         {
             return Results.NotFound(new { message = "Community not found." });
         }
-        
+
         if (!isAdmin && community.OwnerId != userId)
         {
             return Results.Forbid();
         }
-        
+
         var result = await communities.DeleteOneAsync(x => x.Id == id);
         return result.DeletedCount == 0
             ? Results.NotFound(new { message = $"Community '{id}' not found." }) //this is definitely unnecessary

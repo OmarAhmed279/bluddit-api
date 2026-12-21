@@ -24,7 +24,7 @@ builder.Services.Configure<MongoDbOptions>(options =>
     options.DbUsername = dbUser;
     options.DbPassword = dbPassword;
     options.DbClusterUrl = dbClusterUrl;
-}); //probably useless for now
+});
 
 builder.Services.Configure<JwtOptions>(options =>
 {

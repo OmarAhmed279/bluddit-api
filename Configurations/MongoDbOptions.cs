@@ -6,4 +6,4 @@ public record MongoDbOptions
     public string DbUsername { get; set; } = String.Empty;
     public string DbPassword { get; set; } = String.Empty;
     public string DbClusterUrl { get; set; } = String.Empty;
-} //this might be useless for now
+}
