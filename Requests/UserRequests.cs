@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Bluddit.Api.Models;
 
 namespace Bluddit.Api.Requests;
 
@@ -12,6 +13,8 @@ public record UpdateUserRequest
     [StringLength(500,
         ErrorMessage = "Biography cannot exceed 500 characters.")]
     public string? Biography { get; init; }
+    
+    public List<CommunityMembership>? CommunityMemberships { get; set; }
 }
 
 public record ChangePasswordRequest

@@ -180,7 +180,7 @@ public static class PostEndpoints
             return Results.BadRequest(new { message = "Invalid ID format." });
         }
         
-        var output = votes.Find(x => x.PostId == id).ToListAsync();
+        var output = await votes.Find(x => x.PostId == id).ToListAsync();
         
         return Results.Ok(output);
     }
