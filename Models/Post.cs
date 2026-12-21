@@ -17,6 +17,7 @@ public class Post
 
     public string Title { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
+    public string ImageUrl { get; set; } = string.Empty;
     public int Upvotes { get; set; } = 0;
     public int Downvotes { get; set; } = 0;
     public DateTime CreationDate { get; set; } = DateTime.UtcNow;

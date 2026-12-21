@@ -1,5 +1,6 @@
 using System.Text;
 using Bluddit.Api.Configurations;
+using Bluddit.Api.Data;
 using Bluddit.Api.Models;
 using Bluddit.Api.Endpoints;
 using DotNetEnv;
@@ -10,7 +11,7 @@ using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-Env.Load();
+Env.TraversePath().Load();
 
 var dbUser = Environment.GetEnvironmentVariable("MONGODB_USERNAME") ?? throw new InvalidOperationException("MONGODB_USERNAME is missing.");
 var dbPassword = Environment.GetEnvironmentVariable("MONGODB_PASSWORD") ?? throw new InvalidOperationException("MONGODB_PASSWORD is missing.");
@@ -78,6 +79,11 @@ builder.Services.AddOpenApi();
 builder.Services.AddValidation();
 
 var app = builder.Build();
+
+if (args.Contains("--seed"))
+{
+    await DatabaseSeeder.SeedAsync(connectionString, databaseName);
+}
 
 app.UseHttpsRedirection();
 app.UseCors("DevFrontend");
