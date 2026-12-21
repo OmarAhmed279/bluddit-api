@@ -10,8 +10,9 @@ public record CreatePostRequest
     [Required, StringLength(300, MinimumLength = 1)]
     public required string Title { get; init; }
 
-    [Required, StringLength(40000, MinimumLength = 1)]
-    public required string Body { get; init; }
+    // Optional for image posts; CreatePost requires a body or an image.
+    [StringLength(40000)]
+    public string? Body { get; init; }
 
     public IFormFile? Image { get; init; }
 }
