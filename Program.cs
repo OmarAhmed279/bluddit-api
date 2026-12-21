@@ -56,8 +56,7 @@ builder.Services.AddSingleton(database.GetCollection<Comment>("comments"));
 builder.Services.AddSingleton(database.GetCollection<Community>("communities"));
 builder.Services.AddSingleton(database.GetCollection<Vote>("votes"));
 
-builder.Services.AddSingleton<Func<Cloudinary>>(_ => () => new Cloudinary { Api = { Secure = true } });
-builder.Services.AddSingleton(services => services.GetRequiredService<Func<Cloudinary>>()());
+builder.Services.AddSingleton(_ => new Cloudinary { Api = { Secure = true } });
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
