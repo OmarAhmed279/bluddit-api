@@ -32,6 +32,16 @@ builder.Services.Configure<JwtOptions>(options =>
     options.ExpiresInHours = 1;
 });
 
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("DevFrontend", policy =>
+    {
+        policy.WithOrigins("http://localhost:5173") //change to frontend's IP:PORT
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+
 var connectionString = $"mongodb+srv://{dbUser}:{dbPassword}@{dbClusterUrl}/{databaseName}";
 
 var mongoClient = new MongoClient(connectionString);
@@ -70,6 +80,7 @@ builder.Services.AddValidation();
 var app = builder.Build();
 
 app.UseHttpsRedirection();
+app.UseCors("DevFrontend");
 
 app.UseAuthentication();
 app.UseAuthorization();
