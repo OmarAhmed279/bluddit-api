@@ -22,7 +22,7 @@ public static class VoteEndpoints
         CreateVoteRequest request,
         ClaimsPrincipal user,
         IMongoCollection<Vote> votes,
-        IMongoCollection<Post> posts)
+        IMongoCollection<Post> posts, IMongoCollection<Comment> comments)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -35,21 +35,47 @@ public static class VoteEndpoints
         if (request.Value != -1 && request.Value != 1)
             return Results.BadRequest(new { message = "Invalid vote value." });
 
-        var postExists = await posts.Find(x => x.Id == request.PostId).AnyAsync();
-        if (!postExists)
-            return Results.NotFound(new { message = "Post not found." });
+        if (request.CommentId == null && request.PostId == null)
+        {
+            return Results.BadRequest("No comment id or post id specified.");
+        }
 
-        var alreadyVoted = await votes
-            .Find(x => x.UserId == userId && x.PostId == request.PostId)
-            .AnyAsync();
+        if (request.CommentId != null && request.PostId != null)
+        {
+            return Results.BadRequest("Comment id and post id both are specified which is not allowed.");
+        }
 
-        if (alreadyVoted)
-            return Results.Conflict(new { message = "You have already voted on this post." });
+        if (request.PostId != null)
+        {
+            var postExists = await posts.Find(x => x.Id == request.PostId).AnyAsync();
+            if (!postExists)
+                return Results.NotFound(new { message = "Post not found." });
+            
+            var alreadyVoted = await votes
+                .Find(x => x.UserId == userId && x.PostId == request.PostId)
+                .AnyAsync();
+
+            if (alreadyVoted)
+                return Results.Conflict(new { message = "You have already voted on this post." });
+        } else if (request.CommentId != null)
+        {
+            var commentExists = await comments.Find(x => x.Id == request.CommentId).AnyAsync();
+            if (!commentExists)
+                return Results.NotFound(new { message = "Comment not found." });
+            
+            var alreadyVoted = await votes
+                .Find(x => x.UserId == userId && x.CommentId == request.CommentId)
+                .AnyAsync();
+
+            if (alreadyVoted)
+                return Results.Conflict(new { message = "You have already voted on this comment." });
+        }
 
         var vote = new Vote
         {
             UserId = userId,
             PostId = request.PostId,
+            CommentId = request.CommentId,
             Value = request.Value
         };
 

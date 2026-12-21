@@ -9,6 +9,7 @@ public record UpdateVoteRequest()
 
 public record CreateVoteRequest
 {
-    [Required] public required string PostId { get; init; }
+    public string? PostId { get; init; }
+    public string? CommentId { get; init; }
     [Required] public required int Value { get; init; }
 };
