@@ -122,12 +122,6 @@ public static class CommentEndpoints
         if (post == null)
             return Results.NotFound(new { message = "Post not found." });
 
-        // Remove these 4 lines if you intentionally want non-members to comment
-        var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
-        var isMember = userEntity?.CommunityMemberships?.Any(x => x.CommunityId == post.CommunityId) ?? false;
-        if (!isMember)
-            return Results.Forbid();
-
         if (request.ParentId != null)
         {
             if (!ObjectId.TryParse(request.ParentId, out _))
