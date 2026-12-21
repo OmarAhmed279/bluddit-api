@@ -88,8 +88,8 @@ if (args.Contains("--seed"))
     await DatabaseSeeder.SeedAsync(connectionString, databaseName);
 }
 
-app.UseHttpsRedirection();
 app.UseCors("DevFrontend");
+app.UseHttpsRedirection();
 
 app.UseAuthentication();
 app.UseAuthorization();
