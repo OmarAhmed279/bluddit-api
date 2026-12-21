@@ -209,6 +209,10 @@ public static class PostEndpoints
         if (community == null)
             return Results.NotFound(new { message = "Community not found." });
 
+        var body = request.Body?.Trim() ?? string.Empty;
+        if (body.Length == 0 && request.Image == null)
+            return Results.BadRequest(new { message = "A post needs a body or an image." });
+
         if (request.Image != null &&
             await CloudinaryImageHelper.ValidateImageAsync(request.Image, "Post image") is { } imageError)
             return imageError;
@@ -235,7 +239,7 @@ public static class PostEndpoints
             AuthorId = userId,
             CommunityId = request.CommunityId,
             Title = request.Title,
-            Content = request.Body,
+            Content = body,
             ImageUrl = imageUrl
         };
 
@@ -273,14 +277,14 @@ public static class PostEndpoints
         if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid post ID format." });
 
-        // Validate text fields
-        if (string.IsNullOrWhiteSpace(request.Title) ||
-            string.IsNullOrWhiteSpace(request.Body))
+        // Validate text fields (body may be empty for image posts, checked once the post is loaded)
+        var body = request.Body?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(request.Title))
         {
-            return Results.BadRequest(new { message = "Title and body are required." });
+            return Results.BadRequest(new { message = "Title is required." });
         }
 
-        if (request.Title.Length > 300 || request.Body.Length > 40000)
+        if (request.Title.Length > 300 || body.Length > 40000)
         {
             return Results.BadRequest(new { message = "Title or body exceeds the allowed length." });
         }
@@ -303,6 +307,10 @@ public static class PostEndpoints
         if (post.AuthorId != userId)
             return Results.Forbid();
 
+        var keepsImage = hasImage || (!request.RemoveImage && !string.IsNullOrEmpty(post.ImageUrl));
+        if (body.Length == 0 && !keepsImage)
+            return Results.BadRequest(new { message = "A post needs a body or an image." });
+
         // Update only the permitted fields so concurrent votes aren't overwritten
         var filter = Builders<Post>.Filter.And(
             Builders<Post>.Filter.Eq(x => x.Id, id),
@@ -311,7 +319,7 @@ public static class PostEndpoints
 
         var update = Builders<Post>.Update
             .Set(x => x.Title, request.Title.Trim())
-            .Set(x => x.Content, request.Body);
+            .Set(x => x.Content, body);
 
         var oldImageUrl = post.ImageUrl;
         var imageUploaded = false;

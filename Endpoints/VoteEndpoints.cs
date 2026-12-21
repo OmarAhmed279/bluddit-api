@@ -29,18 +29,14 @@ public static class VoteEndpoints
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (request.Value != -1 && request.Value != 1)
-            return Results.BadRequest(new { message = "Invalid vote value." });
-
         if (request.CommentId == null && request.PostId == null)
-        {
-            return Results.BadRequest("No comment id or post id specified.");
-        }
+            return Results.BadRequest(new { message = "No comment id or post id specified." });
 
         if (request.CommentId != null && request.PostId != null)
-        {
-            return Results.BadRequest("Comment id and post id both are specified which is not allowed.");
-        }
+            return Results.BadRequest(new { message = "Comment id and post id both are specified which is not allowed." });
+
+        if (request.Value != -1 && request.Value != 1)
+            return Results.BadRequest(new { message = "Invalid vote value." });
 
         if (request.PostId != null)
         {
@@ -88,16 +84,12 @@ public static class VoteEndpoints
         }
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
-            return Results.Conflict(new { message = "You have already voted on this post." });
+            return Results.Conflict(new { message = "You have already voted on this item." });
         }
 
-        var postUpdate = request.Value == 1
-            ? Builders<Post>.Update.Inc(x => x.Upvotes, 1)
-            : Builders<Post>.Update.Inc(x => x.Downvotes, 1);
+        await ApplyVoteCountChange(vote, request.Value == 1 ? 1 : 0, request.Value == -1 ? 1 : 0, posts, comments);
 
-        await posts.UpdateOneAsync(x => x.Id == request.PostId, postUpdate);
-
-        return Results.Created($"/votes/{vote.Id}", new { vote.Id, vote.PostId, vote.Value });
+        return Results.Created($"/votes/{vote.Id}", new { vote.Id, vote.PostId, vote.CommentId, vote.Value });
     }
 
     private static async Task<IResult> UpdateVote(
@@ -105,7 +97,8 @@ public static class VoteEndpoints
         ClaimsPrincipal user,
         UpdateVoteRequest request,
         IMongoCollection<Vote> votes,
-        IMongoCollection<Post> posts)
+        IMongoCollection<Post> posts,
+        IMongoCollection<Comment> comments)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId))
@@ -137,11 +130,8 @@ public static class VoteEndpoints
 
         if (previousVote.Value != request.Value)
         {
-            var postUpdate = previousVote.Value == 1
-                ? Builders<Post>.Update.Inc(x => x.Upvotes, -1).Inc(x => x.Downvotes, 1)
-                : Builders<Post>.Update.Inc(x => x.Downvotes, -1).Inc(x => x.Upvotes, 1);
-
-            await posts.UpdateOneAsync(x => x.Id == previousVote.PostId, postUpdate);
+            var delta = previousVote.Value == 1 ? -1 : 1;
+            await ApplyVoteCountChange(previousVote, delta, -delta, posts, comments);
         }
 
         vote.Value = request.Value;
@@ -152,7 +142,8 @@ public static class VoteEndpoints
         string id,
         ClaimsPrincipal user,
         IMongoCollection<Vote> votes,
-        IMongoCollection<Post> posts)
+        IMongoCollection<Post> posts,
+        IMongoCollection<Comment> comments)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -174,16 +165,32 @@ public static class VoteEndpoints
         if (deletedVote == null)
             return Results.NotFound(new { message = $"Vote '{id}' not found." });
 
-        var postFilter = deletedVote.Value == 1
-            ? Builders<Post>.Filter.And(Builders<Post>.Filter.Eq(x => x.Id, deletedVote.PostId), Builders<Post>.Filter.Gt(x => x.Upvotes, 0))
-            : Builders<Post>.Filter.And(Builders<Post>.Filter.Eq(x => x.Id, deletedVote.PostId), Builders<Post>.Filter.Gt(x => x.Downvotes, 0));
-
-        var postUpdate = deletedVote.Value == 1
-            ? Builders<Post>.Update.Inc(x => x.Upvotes, -1)
-            : Builders<Post>.Update.Inc(x => x.Downvotes, -1);
-
-        await posts.UpdateOneAsync(postFilter, postUpdate);
+        await ApplyVoteCountChange(deletedVote, deletedVote.Value == 1 ? -1 : 0, deletedVote.Value == -1 ? -1 : 0,
+            posts, comments);
 
         return Results.Ok(new { message = "Vote deleted successfully.", id });
+    }
+
+    // Applies upvote/downvote count changes to whichever item (post or comment) the vote belongs to.
+    // Decrements are guarded so counts never go below zero.
+    private static async Task ApplyVoteCountChange(Vote vote, int upvoteDelta, int downvoteDelta,
+        IMongoCollection<Post> posts, IMongoCollection<Comment> comments)
+    {
+        if (vote.CommentId != null)
+        {
+            var filter = Builders<Comment>.Filter.Eq(x => x.Id, vote.CommentId);
+            if (upvoteDelta < 0) filter &= Builders<Comment>.Filter.Gt(x => x.Upvotes, 0);
+            if (downvoteDelta < 0) filter &= Builders<Comment>.Filter.Gt(x => x.Downvotes, 0);
+            var update = Builders<Comment>.Update.Inc(x => x.Upvotes, upvoteDelta).Inc(x => x.Downvotes, downvoteDelta);
+            await comments.UpdateOneAsync(filter, update);
+        }
+        else if (vote.PostId != null)
+        {
+            var filter = Builders<Post>.Filter.Eq(x => x.Id, vote.PostId);
+            if (upvoteDelta < 0) filter &= Builders<Post>.Filter.Gt(x => x.Upvotes, 0);
+            if (downvoteDelta < 0) filter &= Builders<Post>.Filter.Gt(x => x.Downvotes, 0);
+            var update = Builders<Post>.Update.Inc(x => x.Upvotes, upvoteDelta).Inc(x => x.Downvotes, downvoteDelta);
+            await posts.UpdateOneAsync(filter, update);
+        }
     }
 }

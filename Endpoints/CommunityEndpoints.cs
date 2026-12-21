@@ -26,6 +26,8 @@ public static class CommunityEndpoints
         //private
         group.MapPost("/", CreateCommunity).RequireAuthorization().DisableAntiforgery();
         group.MapPut("/{id}", UpdateCommunity).RequireAuthorization().DisableAntiforgery();
+        group.MapPut("/{id}/membership", JoinCommunity).RequireAuthorization();
+        group.MapDelete("/{id}/membership", LeaveCommunity).RequireAuthorization();
         group.MapDelete("/{id}", DeleteCommunity).RequireAuthorization();
     }
 
@@ -152,6 +154,9 @@ public static class CommunityEndpoints
         if (string.IsNullOrWhiteSpace(name))
             return Results.BadRequest(new { message = "Community name cannot be empty." });
 
+        if (NormalizeRules(request.RulesList, out var rules) is { } rulesError)
+            return rulesError;
+
         var exists = await communities
             .Find(x => x.Name == name)
             .AnyAsync();
@@ -220,6 +225,7 @@ public static class CommunityEndpoints
             OwnerId = userId,
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            RulesList = rules,
             BannerImageUrl = bannerImageUrl,
             ProfileImageUrl = profileImageUrl
         };
@@ -244,6 +250,66 @@ public static class CommunityEndpoints
             message = "Community created successfully.",
             community
         });
+    }
+
+    private const int MaxRules = 20;
+    private const int MaxRuleLength = 500;
+
+    // Trims rules and drops blank ones. Returns a 400 result if there are too many or one is too long.
+    private static IResult? NormalizeRules(List<string>? input, out List<string> rules)
+    {
+        rules = (input ?? []).Select(rule => rule?.Trim() ?? "").Where(rule => rule.Length > 0).ToList();
+        if (rules.Count > MaxRules || rules.Any(rule => rule.Length > MaxRuleLength))
+            return Results.BadRequest(new { message = $"Provide up to {MaxRules} rules of at most {MaxRuleLength} characters each." });
+        return null;
+    }
+
+    private static Task<IResult> JoinCommunity(string id, ClaimsPrincipal user,
+        IMongoCollection<User> users, IMongoCollection<Community> communities) =>
+        SetMembership(id, user, users, communities, join: true);
+
+    private static Task<IResult> LeaveCommunity(string id, ClaimsPrincipal user,
+        IMongoCollection<User> users, IMongoCollection<Community> communities) =>
+        SetMembership(id, user, users, communities, join: false);
+
+    private static async Task<IResult> SetMembership(string id, ClaimsPrincipal user,
+        IMongoCollection<User> users, IMongoCollection<Community> communities, bool join)
+    {
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Results.Unauthorized();
+
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid ID format." });
+
+        if (!await communities.Find(x => x.Id == id).AnyAsync())
+            return Results.NotFound(new { message = "Community not found." });
+
+        if (!await users.Find(x => x.Id == userId).AnyAsync())
+            return Results.NotFound(new { message = "User not found." });
+
+        // Older users can have a null membership list, which MongoDB array operators reject.
+        await users.UpdateOneAsync(x => x.Id == userId && x.CommunityMemberships == null,
+            Builders<User>.Update.Set(x => x.CommunityMemberships, new List<CommunityMembership>()));
+
+        var isMember = Builders<User>.Filter.ElemMatch(x => x.CommunityMemberships, m => m.CommunityId == id);
+        var filter = Builders<User>.Filter.Eq(x => x.Id, userId) & (join ? !isMember : isMember);
+        var update = join
+            ? Builders<User>.Update.Push(x => x.CommunityMemberships, new CommunityMembership { CommunityId = id })
+            : Builders<User>.Update.PullFilter(x => x.CommunityMemberships, m => m.CommunityId == id);
+
+        var result = await users.UpdateOneAsync(filter, update);
+
+        // Only touch the member count when membership actually changed, so repeat calls are harmless.
+        if (result.ModifiedCount > 0)
+        {
+            var countFilter = Builders<Community>.Filter.Eq(x => x.Id, id);
+            if (!join) countFilter &= Builders<Community>.Filter.Gt(x => x.MemberCount, 0);
+            await communities.UpdateOneAsync(countFilter,
+                Builders<Community>.Update.Inc(x => x.MemberCount, join ? 1 : -1));
+        }
+
+        return Results.Ok(new { joined = join });
     }
 
     private static async Task<IResult> UpdateCommunity(
@@ -277,8 +343,15 @@ public static class CommunityEndpoints
             return Results.BadRequest(new { message = "Cannot upload and remove the profile image in the same request." });
 
         if (request.Name == null && request.Description == null && !hasBanner && !hasProfile &&
-            !request.RemoveBannerImage && !request.RemoveProfileImage)
+            !request.RemoveBannerImage && !request.RemoveProfileImage && !request.UpdateRules)
             return Results.BadRequest(new { message = "Update Request is empty." });
+
+        if (request.UpdateRules)
+        {
+            if (NormalizeRules(request.RulesList, out var rules) is { } rulesError)
+                return rulesError;
+            community.RulesList = rules;
+        }
 
         if (request.Name != null)
         {
