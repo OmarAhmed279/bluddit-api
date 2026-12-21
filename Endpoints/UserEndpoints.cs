@@ -105,9 +105,24 @@ public static class UserEndpoints
             : Results.NotFound(new { message = "User not found." });
     }
 
-    private static async Task<IResult> GetVotesByUserId(string id, IMongoCollection<User> users)
+    private static async Task<IResult> GetVotesByUserId(string id, int? num, IMongoCollection<Vote> votes)
     {
-        return null;
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid user ID format." });
+
+        if (num.HasValue && num.Value <= 0)
+            return Results.BadRequest(new { message = "Number of votes must be greater than zero." });
+
+        var filter = Builders<Vote>.Filter.Eq(x => x.UserId, id);
+
+        IFindFluent<Vote, Vote> query = votes.Find(filter).SortByDescending(x => x.CreationDate);
+
+        if (num.HasValue)
+            query = query.Limit(num.Value);
+
+        var result = await query.ToListAsync();
+
+        return Results.Ok(result);
     }
 
     private static async Task<IResult> GetPostsByUserId(string id, int? num, IMongoCollection<Post> posts)
@@ -130,9 +145,24 @@ public static class UserEndpoints
         return Results.Ok(result);
     }
 
-    private static async Task<IResult> GetCommentsByUserId(string id, IMongoCollection<Post> posts)
+    private static async Task<IResult> GetCommentsByUserId(string id, int? num, IMongoCollection<Comment> comments)
     {
-        return null;
+        if (!ObjectId.TryParse(id, out _))
+            return Results.BadRequest(new { message = "Invalid user ID format." });
+
+        if (num is <= 0)
+            return Results.BadRequest(new { message = "Number of comments must be greater than zero." });
+
+        var filter = Builders<Comment>.Filter.Eq(x => x.AuthorId, id);
+
+        IFindFluent<Comment, Comment> query = comments.Find(filter).SortByDescending(x => x.CreationDate);
+
+        if (num.HasValue)
+            query = query.Limit(num.Value);
+
+        var result = await query.ToListAsync();
+
+        return Results.Ok(result);
     }
     
     private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, ClaimsPrincipal user,

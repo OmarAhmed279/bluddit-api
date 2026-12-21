@@ -15,6 +15,7 @@ public static class CommunityEndpoints
         //public
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
+        group.MapGet("{id}/posts", GetPostsByCommunityId);
 
         //private
         group.MapPost("/", CreateCommunity).RequireAuthorization();
@@ -60,6 +61,77 @@ public static class CommunityEndpoints
         return result != null
             ? Results.Ok(new { message = "Community found.", result })
             : Results.NotFound(new { message = "Community not found." });
+    }
+
+    private static async Task<IResult> GetPostsByCommunityId(string id, string? sortBy, int? order,
+        IMongoCollection<Post> posts)
+    {
+        if (!ObjectId.TryParse(id, out _))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format." });
+        }
+
+        var result = posts.Find(x => x.CommunityId == id);
+        switch (sortBy)
+        {
+            case "upvotes":
+                switch (order)
+                {
+                    case 1:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    case -1:
+                        result.SortByDescending(x => x.Upvotes);
+                        break;
+                    case null:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = "Invalid order format." });
+                }
+
+                break;
+            case "date":
+                switch (order)
+                {
+                    case 1:
+                        result.SortBy(x => x.CreationDate);
+                        break;
+                    case -1:
+                        result.SortByDescending(x => x.CreationDate);
+                        break;
+                    case null:
+                        result.SortBy(x => x.CreationDate);
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = "Invalid order format." });
+                }
+
+                break;
+            case null:
+                switch (order)
+                {
+                    case 1:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    case -1:
+                        result.SortByDescending(x => x.Upvotes);
+                        break;
+                    case null:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = "Invalid order format." });
+                }
+
+                break;
+            default:
+                return Results.BadRequest(new { message = "Invalid sort format." });
+        }
+        
+        var output = await result.ToListAsync();
+
+        return Results.Ok(output);
     }
 
     private static async Task<IResult> CreateCommunity(CreateCommunityRequest request, ClaimsPrincipal user,

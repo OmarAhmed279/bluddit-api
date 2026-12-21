@@ -105,10 +105,15 @@ public static class PostEndpoints
             : Results.NotFound(new { message = "Posts not found." });
     }
 
-    private static async Task<IResult> GetCommentsByPostId(string id, string? sortyBy , int? order, IMongoCollection<Post> posts, IMongoCollection<Comment> comments)
+    private static async Task<IResult> GetCommentsByPostId(string id, string? sortBy , int? order, IMongoCollection<Comment> comments)
     {
-        var result = comments.Find(x => true);
-        switch (sortyBy)
+        if (!ObjectId.TryParse(id, out _))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format." });
+        }
+        
+        var result = comments.Find(x => x.PostId == id);
+        switch (sortBy)
         {
             case "upvotes":
                 switch (order)
@@ -163,14 +168,21 @@ public static class PostEndpoints
             
         }
         
-        //continue
+        var output = await result.ToListAsync();
 
-        return null;
+        return Results.Ok(output);
     }
     
-    private static async Task<IResult> GetVotesByPostId(string id, IMongoCollection<Post> posts)
+    private static async Task<IResult> GetVotesByPostId(string id, IMongoCollection<Vote> votes)
     {
-        return null;
+        if (!ObjectId.TryParse(id, out _))
+        {
+            return Results.BadRequest(new { message = "Invalid ID format." });
+        }
+        
+        var output = votes.Find(x => x.PostId == id).ToListAsync();
+        
+        return Results.Ok(output);
     }
 
     private static async Task<IResult> GetPostByName(string name, int? num, IMongoCollection<Post> posts)
