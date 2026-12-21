@@ -141,7 +141,7 @@ public static class CommunityEndpoints
     }
 
     private static async Task<IResult> CreateCommunity([FromForm] CreateCommunityRequest request, ClaimsPrincipal user,
-        IMongoCollection<Community> communities, Cloudinary cloudinary)
+        IMongoCollection<Community> communities,IMongoCollection<User> users, Cloudinary cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -238,6 +238,18 @@ public static class CommunityEndpoints
 
             throw;
         }
+
+        var membership = new CommunityMembership { CommunityId = communityId, Role = UserRole.Moderator };
+
+        var added = await users.UpdateOneAsync(
+            x => x.Id == userId && x.CommunityMemberships != null,
+            Builders<User>.Update.Push(x => x.CommunityMemberships, membership));
+
+        // New users have no list yet (null), and Mongo can't push onto null, so create the list instead
+        if (added.MatchedCount == 0)
+            await users.UpdateOneAsync(
+                x => x.Id == userId,
+                Builders<User>.Update.Set(x => x.CommunityMemberships, [membership]));
 
         return Results.Created($"/communities/{community.Id}", new
         {
