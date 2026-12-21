@@ -369,46 +369,50 @@ public static class PostEndpoints
         });
     }
 
-    private static async Task<IResult> DeletePost(
-        string id,
-        ClaimsPrincipal user,
-        IMongoCollection<Post> posts,
-        IMongoCollection<Community> communities,
-        Cloudinary cloudinary)
+private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, IMongoCollection<Post> posts,IMongoCollection<Community> communities, IMongoCollection<Comment> comments, IMongoCollection<Vote> votes)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (string.IsNullOrEmpty(userId))
             return Results.Unauthorized();
-        
+
         if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid post ID format." });
-        
+
         var post = await posts.Find(x => x.Id == id).FirstOrDefaultAsync();
 
         if (post == null)
             return Results.NotFound(new { message = "Post not found." });
-        
-        var isAuthor = post.AuthorId == userId;
-        
-        var community = await communities.Find(x => x.Id == post.CommunityId).FirstOrDefaultAsync();
 
-        var isModerator = community != null && (community.OwnerId == userId || community.ModeratorIds.Contains(userId));
-        
+        // Author, community owner or moderator can delete
+        var community = await communities.Find(x => x.Id == post.CommunityId).FirstOrDefaultAsync();
+        var isAuthor = post.AuthorId == userId;
+        var isModerator = community != null &&(community.OwnerId == userId || community.ModeratorIds.Contains(userId));
+
         if (!isAuthor && !isModerator)
             return Results.Forbid();
 
+        // Delete the post first, so a failure here leaves everything untouched
         var result = await posts.DeleteOneAsync(x => x.Id == id);
 
         if (result.DeletedCount == 0)
             return Results.NotFound(new { message = "Post not found." });
 
-        await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(cloudinary, post.ImageUrl, $"posts/{id}");
+        // Collect the IDs of this post's comments (replies have the same PostId, so they're included)
+        var commentIds = await comments.Find(x => x.PostId == id).Project(x => x.Id).ToListAsync();
+
+        // Votes on the post, and votes on any of its comments
+        var voteFilter = Builders<Vote>.Filter.Eq(x => x.PostId, id) | Builders<Vote>.Filter.In(x => x.CommentId, commentIds);
+
+        var deletedVotes = await votes.DeleteManyAsync(voteFilter);
+        var deletedComments = await comments.DeleteManyAsync(x => x.PostId == id);
 
         return Results.Ok(new
         {
             message = "Post deleted successfully.",
-            id
+            id,
+            deletedComments = deletedComments.DeletedCount,
+            deletedVotes = deletedVotes.DeletedCount
         });
     }
 }
