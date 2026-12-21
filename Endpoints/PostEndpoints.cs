@@ -375,7 +375,7 @@ public static class PostEndpoints
         });
     }
 
-private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, IMongoCollection<Post> posts,IMongoCollection<Community> communities, IMongoCollection<Comment> comments, IMongoCollection<Vote> votes)
+private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, IMongoCollection<Post> posts,IMongoCollection<Community> communities, IMongoCollection<Comment> comments, IMongoCollection<Vote> votes, Func<Cloudinary> cloudinaryFactory)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -412,7 +412,9 @@ private static async Task<IResult> DeletePost(string id, ClaimsPrincipal user, I
 
         var deletedVotes = await votes.DeleteManyAsync(voteFilter);
         var deletedComments = await comments.DeleteManyAsync(x => x.PostId == id);
-
+        if (!string.IsNullOrEmpty(post.ImageUrl))
+            await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(
+                cloudinaryFactory(), post.ImageUrl, $"posts/{id}");
         return Results.Ok(new
         {
             message = "Post deleted successfully.",

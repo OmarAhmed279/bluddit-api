@@ -18,7 +18,7 @@ public static class VoteEndpoints
 
     private static async Task<IResult> CreateVote(
         CreateVoteRequest request, ClaimsPrincipal user, IMongoCollection<Vote> votes,
-        IMongoCollection<Post> posts, IMongoCollection<Comment> comments)
+        IMongoCollection<Post> posts, IMongoCollection<Comment> comments )
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Results.Unauthorized();
