@@ -37,10 +37,19 @@ public class CommunityInteractionTests
 
             using var owner = await NewUser();
             using var member = await NewUser();
-            using var form = new MultipartFormDataContent { { new StringContent(ApiFixture.Unique("tc")), "name" } };
+            using var form = new MultipartFormDataContent
+            {
+                { new StringContent(ApiFixture.Unique("tc")), "name" },
+                { new StringContent("Stay on topic"), "rulesList" },
+                { new StringContent("Be kind"), "rulesList" }
+            };
             var create = await owner.PostAsync("/communities", form);
             Assert.Equal(HttpStatusCode.Created, create.StatusCode);
             communityId = (await create.JsonAsync()).GetProperty("community").GetProperty("id").GetString()!;
+            var created = await anonymous.GetFromJsonAsync<JsonElement>($"/communities/{communityId}");
+            var createdRules = created.GetProperty("result").GetProperty("rulesList");
+            Assert.Equal("Stay on topic", createdRules[0].GetString());
+            Assert.Equal("Be kind", createdRules[1].GetString());
             Assert.Equal(HttpStatusCode.OK, (await member.PutAsync($"/communities/{communityId}/membership", null)).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await member.PutAsync($"/communities/{communityId}/membership", null)).StatusCode);
 

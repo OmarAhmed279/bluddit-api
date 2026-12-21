@@ -10,6 +10,7 @@ public record CreateCommunityRequest()
     public string? Description { get; init; }
     public IFormFile? BannerImage { get; init; }
     public IFormFile? ProfileImage { get; init; }
+    public List<string>? RulesList { get; init; }
 }
 
 public record UpdateCommunityRequest
