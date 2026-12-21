@@ -29,9 +29,6 @@ public static class VoteEndpoints
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!ObjectId.TryParse(request.PostId, out _))
-            return Results.BadRequest(new { message = "Invalid post id format." });
-
         if (request.Value != -1 && request.Value != 1)
             return Results.BadRequest(new { message = "Invalid vote value." });
 
@@ -47,6 +44,9 @@ public static class VoteEndpoints
 
         if (request.PostId != null)
         {
+            if (!ObjectId.TryParse(request.PostId, out _))
+                return Results.BadRequest(new { message = "Invalid post id format." });
+            
             var postExists = await posts.Find(x => x.Id == request.PostId).AnyAsync();
             if (!postExists)
                 return Results.NotFound(new { message = "Post not found." });
@@ -59,6 +59,9 @@ public static class VoteEndpoints
                 return Results.Conflict(new { message = "You have already voted on this post." });
         } else if (request.CommentId != null)
         {
+            if (!ObjectId.TryParse(request.CommentId, out _))
+                return Results.BadRequest(new { message = "Invalid comment id format." });
+            
             var commentExists = await comments.Find(x => x.Id == request.CommentId).AnyAsync();
             if (!commentExists)
                 return Results.NotFound(new { message = "Comment not found." });
