@@ -141,7 +141,7 @@ public static class CommunityEndpoints
     }
 
     private static async Task<IResult> CreateCommunity([FromForm] CreateCommunityRequest request, ClaimsPrincipal user,
-        IMongoCollection<Community> communities, Cloudinary cloudinary)
+        IMongoCollection<Community> communities, Func<Cloudinary> cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -151,6 +151,10 @@ public static class CommunityEndpoints
         var name = request.Name.Trim();
         if (string.IsNullOrWhiteSpace(name))
             return Results.BadRequest(new { message = "Community name cannot be empty." });
+
+        var rules = (request.RulesList ?? []).Select(rule => rule?.Trim() ?? "").ToList();
+        if (rules.Count > 20 || rules.Any(rule => rule.Length is < 1 or > 500))
+            return Results.BadRequest(new { message = "Provide up to 20 rules of 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“500 characters each." });
 
         var exists = await communities
             .Find(x => x.Name == name)
@@ -174,7 +178,7 @@ public static class CommunityEndpoints
         if (request.BannerImage != null)
         {
             await using var stream = request.BannerImage.OpenReadStream();
-            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.BannerImage.FileName, stream),
                 PublicId = $"communities/{communityId}/banner",
@@ -194,7 +198,7 @@ public static class CommunityEndpoints
         if (request.ProfileImage != null)
         {
             await using var stream = request.ProfileImage.OpenReadStream();
-            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.ProfileImage.FileName, stream),
                 PublicId = $"communities/{communityId}/profile",
@@ -220,6 +224,7 @@ public static class CommunityEndpoints
             OwnerId = userId,
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            RulesList = rules,
             BannerImageUrl = bannerImageUrl,
             ProfileImageUrl = profileImageUrl
         };
@@ -251,7 +256,7 @@ public static class CommunityEndpoints
         ClaimsPrincipal user,
         [FromForm] UpdateCommunityRequest request,
         IMongoCollection<Community> communities,
-        Cloudinary cloudinary)
+        Func<Cloudinary> cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId))
@@ -277,8 +282,16 @@ public static class CommunityEndpoints
             return Results.BadRequest(new { message = "Cannot upload and remove the profile image in the same request." });
 
         if (request.Name == null && request.Description == null && !hasBanner && !hasProfile &&
-            !request.RemoveBannerImage && !request.RemoveProfileImage)
+            !request.RemoveBannerImage && !request.RemoveProfileImage && !request.UpdateRules)
             return Results.BadRequest(new { message = "Update Request is empty." });
+
+        if (request.UpdateRules)
+        {
+            var rules = (request.RulesList ?? []).Select(rule => rule?.Trim() ?? "").ToList();
+            if (rules.Count > 20 || rules.Any(rule => rule.Length is < 1 or > 500))
+                return Results.BadRequest(new { message = "Provide up to 20 rules of 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“500 characters each." });
+            community.RulesList = rules;
+        }
 
         if (request.Name != null)
         {
@@ -310,7 +323,7 @@ public static class CommunityEndpoints
         if (hasBanner)
         {
             await using var stream = request.BannerImage!.OpenReadStream();
-            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.BannerImage.FileName, stream),
                 PublicId = $"communities/{community.Id}/banner",
@@ -331,7 +344,7 @@ public static class CommunityEndpoints
         if (hasProfile)
         {
             await using var stream = request.ProfileImage!.OpenReadStream();
-            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.ProfileImage.FileName, stream),
                 PublicId = $"communities/{community.Id}/profile",
@@ -409,7 +422,7 @@ public static class CommunityEndpoints
         string id,
         ClaimsPrincipal user,
         IMongoCollection<Community> communities,
-        Cloudinary cloudinary)
+        Func<Cloudinary> cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -483,11 +496,11 @@ public static class CommunityEndpoints
         (uri.Host.Equals("res.cloudinary.com", StringComparison.OrdinalIgnoreCase) ||
          uri.Host.EndsWith(".cloudinary.com", StringComparison.OrdinalIgnoreCase));
 
-    private static async Task TryDeleteCloudinaryImageAsync(Cloudinary cloudinary, string publicId)
+    private static async Task TryDeleteCloudinaryImageAsync(Func<Cloudinary> cloudinary, string publicId)
     {
         try
         {
-            await cloudinary.DestroyAsync(new DeletionParams(publicId));
+            await cloudinary().DestroyAsync(new DeletionParams(publicId));
         }
         catch
         {
