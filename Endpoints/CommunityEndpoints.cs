@@ -26,8 +26,6 @@ public static class CommunityEndpoints
         //private
         group.MapPost("/", CreateCommunity).RequireAuthorization().DisableAntiforgery();
         group.MapPut("/{id}", UpdateCommunity).RequireAuthorization().DisableAntiforgery();
-        group.MapPut("/{id}/membership", JoinCommunity).RequireAuthorization();
-        group.MapDelete("/{id}/membership", LeaveCommunity).RequireAuthorization();
         group.MapDelete("/{id}", DeleteCommunity).RequireAuthorization();
     }
 
@@ -142,50 +140,17 @@ public static class CommunityEndpoints
         return Results.Ok(output);
     }
 
-    private static async Task<IResult> CreateCommunity(HttpRequest httpRequest, ClaimsPrincipal user,
-        IMongoCollection<Community> communities, IMongoCollection<User> users, Func<Cloudinary> cloudinary)
+    private static async Task<IResult> CreateCommunity([FromForm] CreateCommunityRequest request, ClaimsPrincipal user,
+        IMongoCollection<Community> communities, Cloudinary cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        CreateCommunityRequest? request;
-        try
-        {
-            if (httpRequest.HasFormContentType)
-            {
-                var form = await httpRequest.ReadFormAsync();
-                request = new CreateCommunityRequest
-                {
-                    Name = form["name"].ToString(),
-                    Description = form["description"].ToString(),
-                    BannerImage = form.Files.GetFile("bannerImage"),
-                    ProfileImage = form.Files.GetFile("profileImage"),
-                    RulesList = form["rulesList"].Select(rule => rule ?? "").ToList()
-                };
-            }
-            else if (httpRequest.HasJsonContentType())
-                request = await httpRequest.ReadFromJsonAsync<CreateCommunityRequest>();
-            else
-                return Results.BadRequest(new { message = "Send a JSON or form request." });
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return Results.BadRequest(new { message = "Invalid community request." });
-        }
-
-        if (request is null) return Results.BadRequest(new { message = "Invalid community request." });
-        var name = request.Name?.Trim();
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 100)
-            return Results.BadRequest(new { message = "Community name must be between 1 and 100 characters." });
-
-        var rules = (request.RulesList ?? []).Select(rule => rule?.Trim() ?? "").ToList();
-        if (rules.Count > 20 || rules.Any(rule => rule.Length is < 1 or > 500))
-            return Results.BadRequest(new { message = "Provide up to 20 rules of 1–500 characters each." });
-
-        if (!await users.Find(x => x.Id == userId).AnyAsync())
-            return Results.Unauthorized();
+        var name = request.Name.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            return Results.BadRequest(new { message = "Community name cannot be empty." });
 
         var exists = await communities
             .Find(x => x.Name == name)
@@ -209,7 +174,7 @@ public static class CommunityEndpoints
         if (request.BannerImage != null)
         {
             await using var stream = request.BannerImage.OpenReadStream();
-            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.BannerImage.FileName, stream),
                 PublicId = $"communities/{communityId}/banner",
@@ -229,7 +194,7 @@ public static class CommunityEndpoints
         if (request.ProfileImage != null)
         {
             await using var stream = request.ProfileImage.OpenReadStream();
-            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.ProfileImage.FileName, stream),
                 PublicId = $"communities/{communityId}/profile",
@@ -255,23 +220,16 @@ public static class CommunityEndpoints
             OwnerId = userId,
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
-            RulesList = rules,
             BannerImageUrl = bannerImageUrl,
             ProfileImageUrl = profileImageUrl
         };
 
-        var inserted = false;
         try
         {
             await communities.InsertOneAsync(community);
-            inserted = true;
-            if (!await ChangeMembership(userId, communityId, true, users, communities))
-                throw new InvalidOperationException("Community owner no longer exists.");
-            community.MemberCount = 1;
         }
         catch
         {
-            if (inserted) await communities.DeleteOneAsync(x => x.Id == communityId);
             if (bannerImageUrl != null)
                 await TryDeleteCloudinaryImageAsync(cloudinary, $"communities/{communityId}/banner");
 
@@ -284,51 +242,8 @@ public static class CommunityEndpoints
         return Results.Created($"/communities/{community.Id}", new
         {
             message = "Community created successfully.",
-            community.Id,
             community
         });
-    }
-
-    private static Task<IResult> JoinCommunity(string id, ClaimsPrincipal user,
-        IMongoCollection<User> users, IMongoCollection<Community> communities) =>
-        SetMembership(id, user, users, communities, true);
-
-    private static Task<IResult> LeaveCommunity(string id, ClaimsPrincipal user,
-        IMongoCollection<User> users, IMongoCollection<Community> communities) =>
-        SetMembership(id, user, users, communities, false);
-
-    private static async Task<IResult> SetMembership(string id, ClaimsPrincipal user,
-        IMongoCollection<User> users, IMongoCollection<Community> communities, bool join)
-    {
-        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(userId)) return Results.Unauthorized();
-        if (!ObjectId.TryParse(id, out _)) return Results.BadRequest(new { message = "Invalid community ID." });
-        if (!await communities.Find(x => x.Id == id).AnyAsync())
-            return Results.NotFound(new { message = "Community not found." });
-        if (!await ChangeMembership(userId, id, join, users, communities))
-            return Results.NotFound(new { message = "User not found." });
-        return Results.Ok(new { joined = join });
-    }
-
-    private static async Task<bool> ChangeMembership(string userId, string id, bool join,
-        IMongoCollection<User> users, IMongoCollection<Community> communities)
-    {
-        // MongoDB array operators require an array when older users have null memberships.
-        await users.UpdateOneAsync(x => x.Id == userId && x.CommunityMemberships == null,
-            Builders<User>.Update.Set(x => x.CommunityMemberships, new List<CommunityMembership>()));
-        var member = Builders<User>.Filter.ElemMatch(x => x.CommunityMemberships,
-            m => m.CommunityId == id);
-        var filter = Builders<User>.Filter.Eq(x => x.Id, userId) &
-                     (join ? !member : member);
-        var update = join
-            ? Builders<User>.Update.AddToSet(x => x.CommunityMemberships,
-                new CommunityMembership { CommunityId = id })
-            : Builders<User>.Update.PullFilter(x => x.CommunityMemberships, m => m.CommunityId == id);
-        var result = await users.UpdateOneAsync(filter, update);
-        if (result.ModifiedCount > 0)
-            await communities.UpdateOneAsync(x => x.Id == id,
-                Builders<Community>.Update.Inc(x => x.MemberCount, join ? 1 : -1));
-        return result.MatchedCount > 0 || await users.Find(x => x.Id == userId).AnyAsync();
     }
 
     private static async Task<IResult> UpdateCommunity(
@@ -336,7 +251,7 @@ public static class CommunityEndpoints
         ClaimsPrincipal user,
         [FromForm] UpdateCommunityRequest request,
         IMongoCollection<Community> communities,
-        Func<Cloudinary> cloudinary)
+        Cloudinary cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId))
@@ -362,16 +277,8 @@ public static class CommunityEndpoints
             return Results.BadRequest(new { message = "Cannot upload and remove the profile image in the same request." });
 
         if (request.Name == null && request.Description == null && !hasBanner && !hasProfile &&
-            !request.RemoveBannerImage && !request.RemoveProfileImage && !request.UpdateRules)
+            !request.RemoveBannerImage && !request.RemoveProfileImage)
             return Results.BadRequest(new { message = "Update Request is empty." });
-
-        if (request.UpdateRules)
-        {
-            var rules = (request.RulesList ?? []).Select(rule => rule?.Trim() ?? "").ToList();
-            if (rules.Count > 20 || rules.Any(rule => rule.Length is < 1 or > 500))
-                return Results.BadRequest(new { message = "Provide up to 20 rules of 1–500 characters each." });
-            community.RulesList = rules;
-        }
 
         if (request.Name != null)
         {
@@ -403,7 +310,7 @@ public static class CommunityEndpoints
         if (hasBanner)
         {
             await using var stream = request.BannerImage!.OpenReadStream();
-            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.BannerImage.FileName, stream),
                 PublicId = $"communities/{community.Id}/banner",
@@ -424,7 +331,7 @@ public static class CommunityEndpoints
         if (hasProfile)
         {
             await using var stream = request.ProfileImage!.OpenReadStream();
-            var uploadResult = await cloudinary().UploadAsync(new ImageUploadParams
+            var uploadResult = await cloudinary.UploadAsync(new ImageUploadParams
             {
                 File = new FileDescription(request.ProfileImage.FileName, stream),
                 PublicId = $"communities/{community.Id}/profile",
@@ -471,13 +378,7 @@ public static class CommunityEndpoints
 
         try
         {
-            var update = Builders<Community>.Update
-                .Set(x => x.Name, community.Name)
-                .Set(x => x.Description, community.Description)
-                .Set(x => x.BannerImageUrl, community.BannerImageUrl)
-                .Set(x => x.ProfileImageUrl, community.ProfileImageUrl);
-            if (request.UpdateRules) update = update.Set(x => x.RulesList, community.RulesList);
-            await communities.UpdateOneAsync(x => x.Id == community.Id, update);
+            await communities.ReplaceOneAsync(x => x.Id == community.Id, community);
         }
         catch
         {
@@ -508,7 +409,7 @@ public static class CommunityEndpoints
         string id,
         ClaimsPrincipal user,
         IMongoCollection<Community> communities,
-        Func<Cloudinary> cloudinary)
+        Cloudinary cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -582,11 +483,11 @@ public static class CommunityEndpoints
         (uri.Host.Equals("res.cloudinary.com", StringComparison.OrdinalIgnoreCase) ||
          uri.Host.EndsWith(".cloudinary.com", StringComparison.OrdinalIgnoreCase));
 
-    private static async Task TryDeleteCloudinaryImageAsync(Func<Cloudinary> cloudinary, string publicId)
+    private static async Task TryDeleteCloudinaryImageAsync(Cloudinary cloudinary, string publicId)
     {
         try
         {
-            await cloudinary().DestroyAsync(new DeletionParams(publicId));
+            await cloudinary.DestroyAsync(new DeletionParams(publicId));
         }
         catch
         {
