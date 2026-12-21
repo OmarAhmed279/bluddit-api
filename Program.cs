@@ -47,6 +47,9 @@ builder.Services.AddCors(options =>
 var connectionString = $"mongodb+srv://{dbUser}:{dbPassword}@{dbClusterUrl}/{databaseName}";
 
 var mongoClient = new MongoClient(connectionString);
+
+builder.Services.AddSingleton(_ => new Cloudinary { Api = { Secure = true } });
+builder.Services.AddSingleton<Func<Cloudinary>>(services => () => services.GetRequiredService<Cloudinary>());
 var database = mongoClient.GetDatabase(databaseName);
 
 builder.Services.AddSingleton(database);
