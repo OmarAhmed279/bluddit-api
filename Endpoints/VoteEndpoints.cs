@@ -19,7 +19,7 @@ public static class VoteEndpoints
     }
 
     private static async Task<IResult> CreateVote(CreateVoteRequest request, ClaimsPrincipal user,
-        IMongoCollection<Vote> votes)
+        IMongoCollection<Vote> votes, IMongoCollection<Post> posts)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -36,7 +36,7 @@ public static class VoteEndpoints
             return Results.BadRequest(new { message = "Invalid vote value." });
         }
 
-        if (await votes.Find(x => x.Id == request.PostId).FirstOrDefaultAsync() == null)
+        if (await posts.Find(x => x.Id == request.PostId).FirstOrDefaultAsync() == null)
         {
             return Results.NotFound(new { message = "Post not found." });
         }
