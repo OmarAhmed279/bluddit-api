@@ -194,7 +194,7 @@ public static class PostEndpoints
         IMongoCollection<Post> posts,
         IMongoCollection<Community> communities,
         IMongoCollection<User> users,
-        Cloudinary cloudinary)
+        Func<Cloudinary> cloudinaryFactory)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
@@ -209,17 +209,23 @@ public static class PostEndpoints
         if (community == null)
             return Results.NotFound(new { message = "Community not found." });
 
+        if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Length > 300 ||
+            string.IsNullOrWhiteSpace(request.Body) || request.Body.Length > 40000)
+            return Results.BadRequest(new { message = "A title and body within the allowed lengths are required." });
+
         if (request.Image != null &&
             await CloudinaryImageHelper.ValidateImageAsync(request.Image, "Post image") is { } imageError)
             return imageError;
 
         var postId = ObjectId.GenerateNewId().ToString();
         var imageUrl = string.Empty;
+        Cloudinary? imageClient = null;
 
         if (request.Image != null)
         {
+            imageClient = cloudinaryFactory();
             var (uploadedUrl, uploadError) = await CloudinaryImageHelper.UploadImageAsync(
-                cloudinary,
+                imageClient,
                 request.Image,
                 $"posts/{postId}");
 
@@ -234,7 +240,7 @@ public static class PostEndpoints
             Id = postId,
             AuthorId = userId,
             CommunityId = request.CommunityId,
-            Title = request.Title,
+            Title = request.Title.Trim(),
             Content = request.Body,
             ImageUrl = imageUrl
         };
@@ -246,7 +252,7 @@ public static class PostEndpoints
         catch
         {
             if (!string.IsNullOrEmpty(imageUrl))
-                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"posts/{postId}");
+                await CloudinaryImageHelper.TryDeleteImageAsync(imageClient!, $"posts/{postId}");
 
             throw;
         }
