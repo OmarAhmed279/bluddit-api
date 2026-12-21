@@ -1,6 +1,9 @@
 using System.Security.Claims;
+using Bluddit.Api.Helpers;
 using Bluddit.Api.Models;
 using Bluddit.Api.Requests;
+using CloudinaryDotNet;
+using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -20,13 +23,16 @@ public static class UserEndpoints
         group.MapGet("/{id}/comments", GetCommentsByUserId);
 
         //private
-        group.MapPut("/{id}", UpdateUser).RequireAuthorization();
+        group.MapPut("/{id}", UpdateUser).RequireAuthorization().DisableAntiforgery();
         group.MapPut("/{id}/password", ChangePassword).RequireAuthorization();
         group.MapDelete("/{id}", DeleteUser).RequireAuthorization();
     }
 
     private static async Task<IResult> GetAll(string? sortBy, int? order, int? num, IMongoCollection<User> users)
     {
+        if (num is <= 0)
+            return Results.BadRequest(new { message = "Number of users must be greater than zero." });
+
         var result = users.Find(x => true);
         switch (sortBy)
         {
@@ -34,13 +40,11 @@ public static class UserEndpoints
                 switch (order)
                 {
                     case 1:
-                        result.SortBy(x => x.Karma);
+                    case null:
+                        result = result.SortBy(x => x.Karma);
                         break;
                     case -1:
-                        result.SortByDescending(x => x.Karma);
-                        break;
-                    case null:
-                        result.SortBy(x => x.Karma);
+                        result = result.SortByDescending(x => x.Karma);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format." });
@@ -51,13 +55,11 @@ public static class UserEndpoints
                 switch (order)
                 {
                     case 1:
-                        result.SortBy(x => x.Username);
+                    case null:
+                        result = result.SortBy(x => x.Username);
                         break;
                     case -1:
-                        result.SortByDescending(x => x.Username);
-                        break;
-                    case null:
-                        result.SortBy(x => x.Username);
+                        result = result.SortByDescending(x => x.Username);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format." });
@@ -68,13 +70,11 @@ public static class UserEndpoints
                 switch (order)
                 {
                     case 1:
-                        result.SortBy(x => x.CreationDate);
+                    case null:
+                        result = result.SortBy(x => x.CreationDate);
                         break;
                     case -1:
-                        result.SortByDescending(x => x.CreationDate);
-                        break;
-                    case null:
-                        result.SortBy(x => x.CreationDate);
+                        result = result.SortByDescending(x => x.CreationDate);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format." });
@@ -87,17 +87,17 @@ public static class UserEndpoints
                 return Results.BadRequest(new { message = "Invalid sort format." });
         }
 
-        var output = await result.Limit(num).ToListAsync();
+        if (num.HasValue)
+            result = result.Limit(num.Value);
+
+        var output = await result.ToListAsync();
         return Results.Ok(output);
     }
 
     private static async Task<IResult> GetById(string id, IMongoCollection<User> users)
     {
-        //TODO: don't send entire User object, sanitize it because not all information should be sent
         if (!ObjectId.TryParse(id, out _))
-        {
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
 
         var result = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
         return result != null
@@ -110,19 +110,16 @@ public static class UserEndpoints
         if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid user ID format." });
 
-        if (num.HasValue && num.Value <= 0)
+        if (num is <= 0)
             return Results.BadRequest(new { message = "Number of votes must be greater than zero." });
 
         var filter = Builders<Vote>.Filter.Eq(x => x.UserId, id);
-
         IFindFluent<Vote, Vote> query = votes.Find(filter).SortByDescending(x => x.CreationDate);
 
         if (num.HasValue)
             query = query.Limit(num.Value);
 
-        var result = await query.ToListAsync();
-
-        return Results.Ok(result);
+        return Results.Ok(await query.ToListAsync());
     }
 
     private static async Task<IResult> GetPostsByUserId(string id, int? num, IMongoCollection<Post> posts)
@@ -130,19 +127,16 @@ public static class UserEndpoints
         if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid user ID format." });
 
-        if (num.HasValue && num.Value <= 0)
+        if (num is <= 0)
             return Results.BadRequest(new { message = "Number of posts must be greater than zero." });
 
         var filter = Builders<Post>.Filter.Eq(x => x.AuthorId, id);
-
         IFindFluent<Post, Post> query = posts.Find(filter).SortByDescending(x => x.CreationDate);
 
         if (num.HasValue)
             query = query.Limit(num.Value);
 
-        var result = await query.ToListAsync();
-
-        return Results.Ok(result);
+        return Results.Ok(await query.ToListAsync());
     }
 
     private static async Task<IResult> GetCommentsByUserId(string id, int? num, IMongoCollection<Comment> comments)
@@ -154,23 +148,21 @@ public static class UserEndpoints
             return Results.BadRequest(new { message = "Number of comments must be greater than zero." });
 
         var filter = Builders<Comment>.Filter.Eq(x => x.AuthorId, id);
-
         IFindFluent<Comment, Comment> query = comments.Find(filter).SortByDescending(x => x.CreationDate);
 
         if (num.HasValue)
             query = query.Limit(num.Value);
 
-        var result = await query.ToListAsync();
-
-        return Results.Ok(result);
+        return Results.Ok(await query.ToListAsync());
     }
-    
+
     private static async Task<IResult> UpdateUser(
         string id,
-        UpdateUserRequest request,
+        [FromForm] UpdateUserRequest request,
         ClaimsPrincipal user,
         IMongoCollection<User> users,
-        IMongoCollection<Community> communities)
+        IMongoCollection<Community> communities,
+        Cloudinary cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -184,56 +176,50 @@ public static class UserEndpoints
         if (!isAdmin && userId != id)
             return Results.Forbid();
 
-        var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
+        if (request.IsAdmin.HasValue && !isAdmin)
+            return Results.Forbid();
 
+        var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (existingUser == null)
             return Results.NotFound(new { message = "User not found." });
-        
-        var username = request.Username.Trim();
 
+        var username = request.Username?.Trim() ?? string.Empty;
+        if (username.Length is < 3 or > 30)
+            return Results.BadRequest(new { message = "Username must be between 3 and 30 characters." });
+
+        var normalizedUsername = username.ToLowerInvariant();
         var usernameExists = await users
-            .Find(x => x.Username.ToLower() == username.ToLower() && x.Id != id)
+            .Find(x => x.Username.ToLower() == normalizedUsername && x.Id != id)
             .AnyAsync();
 
         if (usernameExists)
             return Results.Conflict(new { message = "Username is already taken." });
-        
+
         var biography = string.IsNullOrWhiteSpace(request.Biography) ? null : request.Biography.Trim();
         if (biography?.Length > 500)
             return Results.BadRequest(new { message = "Biography cannot exceed 500 characters." });
-        
-        var update = Builders<User>.Update
-            .Set(x => x.Username, username)
-            .Set(x => x.Biography, biography);
-        
-        var profileImage = existingUser.ProfileImage;
-        if (request.ProfileImageUrl != null)
-        {
-            profileImage = request.ProfileImageUrl.Trim();
-            update = update.Set(x => x.ProfileImage, profileImage);
-        }
-        
-        var isAdministrator = existingUser.IsAdministrator;
-        if (request.IsAdmin.HasValue)
-        {
-            if (!isAdmin)
-                return Results.Forbid();
 
-            isAdministrator = request.IsAdmin.Value;
-            update = update.Set(x => x.IsAdministrator, isAdministrator);
-        }
-        
-        var updatedMemberships = existingUser.CommunityMemberships;
+        var hasProfileImage = request.ProfileImage != null;
+        if (hasProfileImage && request.RemoveProfileImage)
+            return Results.BadRequest(new { message = "Cannot upload and remove the profile image in the same request." });
+
+        if (hasProfileImage &&
+            await CloudinaryImageHelper.ValidateImageAsync(request.ProfileImage!, "Profile image") is { } imageError)
+            return imageError;
+
+        List<CommunityMembership>? updatedMemberships = null;
         if (request.CommunityMemberships != null)
         {
             foreach (var membership in request.CommunityMemberships)
             {
-                if (!ObjectId.TryParse(membership.CommunityId, out _))
-                    return Results.BadRequest(new { message = $"Invalid community ID format: {membership.CommunityId}" });
+                if (membership is null || string.IsNullOrWhiteSpace(membership.CommunityId) ||
+                    !ObjectId.TryParse(membership.CommunityId, out _))
+                    return Results.BadRequest(new { message = $"Invalid community ID format: {membership?.CommunityId}" });
             }
 
             var existingRoles = existingUser.CommunityMemberships?
-                .ToDictionary(m => m.CommunityId, m => m.Role) ?? new();
+                .GroupBy(m => m.CommunityId)
+                .ToDictionary(g => g.Key, g => g.First().Role) ?? new();
 
             updatedMemberships = request.CommunityMemberships
                 .DistinctBy(m => m.CommunityId)
@@ -247,10 +233,92 @@ public static class UserEndpoints
                 .ToList();
 
             var existingIds = existingRoles.Keys.ToHashSet();
-            var newIds = updatedMemberships.Select(m => m.CommunityId).ToHashSet();
+            var newlyAddedIds = updatedMemberships
+                .Select(m => m.CommunityId)
+                .Where(cid => !existingIds.Contains(cid))
+                .ToList();
 
-            var addedIds = newIds.Except(existingIds).ToList();
-            var removedIds = existingIds.Except(newIds).ToList();
+            if (newlyAddedIds.Count > 0)
+            {
+                var foundCount = await communities.CountDocumentsAsync(
+                    Builders<Community>.Filter.In(x => x.Id, newlyAddedIds));
+
+                if (foundCount != newlyAddedIds.Count)
+                    return Results.NotFound(new { message = "One or more communities were not found." });
+            }
+        }
+
+        var update = Builders<User>.Update
+            .Set(x => x.Username, username)
+            .Set(x => x.Biography, biography);
+
+        if (request.IsAdmin.HasValue)
+            update = update.Set(x => x.IsAdministrator, request.IsAdmin.Value);
+
+        if (updatedMemberships != null)
+            update = update.Set(x => x.CommunityMemberships, updatedMemberships);
+
+        var oldProfileImage = existingUser.ProfileImage;
+        string? uploadedProfileUrl = null;
+        var imageUploaded = false;
+
+        if (hasProfileImage)
+        {
+            var (uploadedUrl, uploadError) = await CloudinaryImageHelper.UploadImageAsync(
+                cloudinary,
+                request.ProfileImage!,
+                $"users/{id}/profile");
+
+            if (uploadError != null)
+                return Results.Problem($"Profile image upload failed: {uploadError}");
+
+            uploadedProfileUrl = uploadedUrl;
+            update = update.Set(x => x.ProfileImage, uploadedUrl!);
+            imageUploaded = true;
+        }
+        else if (request.RemoveProfileImage)
+        {
+            update = update.Set(x => x.ProfileImage, string.Empty);
+        }
+
+        User? previousUser;
+        try
+        {
+            previousUser = await users.FindOneAndUpdateAsync(
+                x => x.Id == id,
+                update,
+                new FindOneAndUpdateOptions<User> { ReturnDocument = ReturnDocument.Before });
+        }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            if (imageUploaded && !CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
+                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"users/{id}/profile");
+
+            return Results.Conflict(new { message = "Username is already taken." });
+        }
+        catch
+        {
+            if (imageUploaded && !CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
+                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"users/{id}/profile");
+
+            throw;
+        }
+
+        if (previousUser == null)
+        {
+            if (imageUploaded && !CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
+                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"users/{id}/profile");
+
+            return Results.NotFound(new { message = "User not found." });
+        }
+
+        if (updatedMemberships != null)
+        {
+            var prevIds = previousUser.CommunityMemberships?.Select(m => m.CommunityId).ToHashSet() ?? [];
+            var nextIds = updatedMemberships.Select(m => m.CommunityId).ToHashSet();
+
+            var addedIds = nextIds.Except(prevIds).ToList();
+            var removedIds = prevIds.Except(nextIds).ToList();
 
             if (addedIds.Count > 0)
             {
@@ -262,14 +330,24 @@ public static class UserEndpoints
             if (removedIds.Count > 0)
             {
                 await communities.UpdateManyAsync(
-                    Builders<Community>.Filter.In(x => x.Id, removedIds),
+                    Builders<Community>.Filter.And(
+                        Builders<Community>.Filter.In(x => x.Id, removedIds),
+                        Builders<Community>.Filter.Gt(x => x.MemberCount, 0)),
                     Builders<Community>.Update.Inc(x => x.MemberCount, -1));
             }
-
-            update = update.Set(x => x.CommunityMemberships, updatedMemberships);
         }
 
-        await users.UpdateOneAsync(x => x.Id == id, update);
+        if (request.RemoveProfileImage)
+        {
+            await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(
+                cloudinary, previousUser.ProfileImage, $"users/{id}/profile");
+        }
+
+        var finalProfileImage = hasProfileImage
+            ? uploadedProfileUrl!
+            : request.RemoveProfileImage
+                ? string.Empty
+                : previousUser.ProfileImage;
 
         return Results.Ok(new
         {
@@ -277,14 +355,16 @@ public static class UserEndpoints
             userId = id,
             username,
             biography,
-            profileImage,
-            isAdministrator,
-            communityMemberships = updatedMemberships
+            profileImage = finalProfileImage,
+            isAdministrator = request.IsAdmin ?? previousUser.IsAdministrator,
+            communityMemberships = updatedMemberships ?? previousUser.CommunityMemberships
         });
     }
 
-
-    private static async Task<IResult> ChangePassword(string id, ChangePasswordRequest request, ClaimsPrincipal user,
+    private static async Task<IResult> ChangePassword(
+        string id,
+        ChangePasswordRequest request,
+        ClaimsPrincipal user,
         IMongoCollection<User> users)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -298,29 +378,31 @@ public static class UserEndpoints
         if (userId != id)
             return Results.Forbid();
 
+        if (string.IsNullOrWhiteSpace(request.CurrentPassword))
+            return Results.BadRequest(new { message = "Current password is required." });
+
         if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
             return Results.BadRequest(new { message = "New password must be at least 8 characters." });
 
         var existingUser = await users.Find(x => x.Id == id).FirstOrDefaultAsync();
-
         if (existingUser == null)
             return Results.NotFound(new { message = "User not found." });
 
-        // Verify the current password using your existing password-hashing mechanism.
         if (!BCrypt.Net.BCrypt.Verify(request.CurrentPassword, existingUser.PasswordHash))
             return Results.BadRequest(new { message = "Current password is incorrect." });
 
-        // Hash the new password before saving it.
         var newPasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
-
-        var update = Builders<User>.Update.Set(x => x.PasswordHash, newPasswordHash);
-
-        await users.UpdateOneAsync(x => x.Id == id, update);
+        await users.UpdateOneAsync(x => x.Id == id, Builders<User>.Update.Set(x => x.PasswordHash, newPasswordHash));
 
         return Results.Ok(new { message = "Password changed successfully." });
     }
 
-    private static async Task<IResult> DeleteUser(string id, ClaimsPrincipal user, IMongoCollection<User> users)
+    private static async Task<IResult> DeleteUser(
+        string id,
+        ClaimsPrincipal user,
+        IMongoCollection<User> users,
+        IMongoCollection<Community> communities,
+        Cloudinary cloudinary)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -329,18 +411,33 @@ public static class UserEndpoints
             return Results.Unauthorized();
 
         if (!ObjectId.TryParse(id, out _))
-        {
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
 
         if (!isAdmin && userId != id)
-        {
             return Results.Forbid();
+
+        var deletedUser = await users.FindOneAndDeleteAsync(x => x.Id == id);
+        if (deletedUser == null)
+            return Results.NotFound(new { message = $"User '{id}' not found." });
+
+        var communityIds = deletedUser.CommunityMemberships?
+            .Select(m => m.CommunityId)
+            .Where(cid => ObjectId.TryParse(cid, out _))
+            .Distinct()
+            .ToList();
+
+        if (communityIds is { Count: > 0 })
+        {
+            await communities.UpdateManyAsync(
+                Builders<Community>.Filter.And(
+                    Builders<Community>.Filter.In(x => x.Id, communityIds),
+                    Builders<Community>.Filter.Gt(x => x.MemberCount, 0)),
+                Builders<Community>.Update.Inc(x => x.MemberCount, -1));
         }
 
-        var result = await users.DeleteOneAsync(x => x.Id == id);
-        return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Comment '{id}' not found." }) //this is definitely unnecessary
-            : Results.Ok(new { message = "Comment deleted successfully.", id });
+        await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(
+            cloudinary, deletedUser.ProfileImage, $"users/{id}/profile");
+
+        return Results.Ok(new { message = "User deleted successfully.", id });
     }
 }

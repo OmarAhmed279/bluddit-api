@@ -8,10 +8,18 @@ public record CreateCommunityRequest()
     public required string Name { get; init; }
 
     public string? Description { get; init; }
+    public IFormFile? BannerImage { get; init; }
+    public IFormFile? ProfileImage { get; init; }
 }
 
-public record UpdateCommunityRequest()
+public record UpdateCommunityRequest
 {
     public string? Name { get; init; }
     public string? Description { get; init; }
-};
+    public IFormFile? BannerImage { get; init; }
+    public IFormFile? ProfileImage { get; init; }
+    
+    public bool RemoveBannerImage { get; init; }
+    
+    public bool RemoveProfileImage { get; init; }
+}

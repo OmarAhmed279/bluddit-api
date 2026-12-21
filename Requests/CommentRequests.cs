@@ -11,6 +11,5 @@ public record CreateCommentRequest()
 
 public record UpdateCommentRequest()
 {
-    [Required] public required string PostId { get; init; }
     [Required] public required string Content { get; init; }
 };

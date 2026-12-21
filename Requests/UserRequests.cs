@@ -17,7 +17,8 @@ public record UpdateUserRequest
     public List<CommunityMembership>? CommunityMemberships { get; set; }
     public bool? IsAdmin { get; set; }
     
-    public string? ProfileImageUrl { get; init; }
+    public IFormFile? ProfileImage { get; init; }
+    public bool RemoveProfileImage { get; init; }
 }
 
 public record ChangePasswordRequest

@@ -5,7 +5,6 @@ namespace Bluddit.Api.Requests;
 //TODO: finish VoteRequests.cs
 public record UpdateVoteRequest()
 {
-    [Required] public required string VoteId { get; init; }
     [Required] public required int Value { get; init; }
 };
 

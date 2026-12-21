@@ -18,73 +18,112 @@ public static class VoteEndpoints
         group.MapDelete("/{id}", DeleteVote).RequireAuthorization();
     }
 
-    private static async Task<IResult> CreateVote(CreateVoteRequest request, ClaimsPrincipal user,
-        IMongoCollection<Vote> votes, IMongoCollection<Post> posts)
+    private static async Task<IResult> CreateVote(
+        CreateVoteRequest request,
+        ClaimsPrincipal user,
+        IMongoCollection<Vote> votes,
+        IMongoCollection<Post> posts)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!ObjectId.TryParse(request.PostId, out var _))
-        {
+        if (!ObjectId.TryParse(request.PostId, out _))
             return Results.BadRequest(new { message = "Invalid post id format." });
-        }
 
         if (request.Value != -1 && request.Value != 1)
-        {
             return Results.BadRequest(new { message = "Invalid vote value." });
-        }
 
-        if (await posts.Find(x => x.Id == request.PostId).FirstOrDefaultAsync() == null)
-        {
+        var postExists = await posts.Find(x => x.Id == request.PostId).AnyAsync();
+        if (!postExists)
             return Results.NotFound(new { message = "Post not found." });
-        }
 
-        Vote vote = new Vote
+        var alreadyVoted = await votes
+            .Find(x => x.UserId == userId && x.PostId == request.PostId)
+            .AnyAsync();
+
+        if (alreadyVoted)
+            return Results.Conflict(new { message = "You have already voted on this post." });
+
+        var vote = new Vote
         {
             UserId = userId,
             PostId = request.PostId,
             Value = request.Value
         };
 
-        //TODO: we should check if vote already exists (for all create endpoints too)
+        try
+        {
+            await votes.InsertOneAsync(vote);
+        }
+        catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return Results.Conflict(new { message = "You have already voted on this post." });
+        }
 
-        await votes.InsertOneAsync(vote);
-        return Results.Created($"/comments/{vote.Id}", new { vote.Id });
+        var postUpdate = request.Value == 1
+            ? Builders<Post>.Update.Inc(x => x.Upvotes, 1)
+            : Builders<Post>.Update.Inc(x => x.Downvotes, 1);
+
+        await posts.UpdateOneAsync(x => x.Id == request.PostId, postUpdate);
+
+        return Results.Created($"/votes/{vote.Id}", new { vote.Id, vote.PostId, vote.Value });
     }
 
-    private static async Task<IResult> UpdateVote(string id, ClaimsPrincipal user, UpdateVoteRequest request,
-        IMongoCollection<Vote> votes)
+    private static async Task<IResult> UpdateVote(
+        string id,
+        ClaimsPrincipal user,
+        UpdateVoteRequest request,
+        IMongoCollection<Vote> votes,
+        IMongoCollection<Post> posts)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!ObjectId.TryParse(id, out var _))
-        {
+        if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
+
+        if (request.Value != -1 && request.Value != 1)
+            return Results.BadRequest(new { message = "Invalid vote value." });
 
         var vote = await votes.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (vote == null)
-        {
             return Results.NotFound(new { message = "Vote not found." });
-        }
 
         if (vote.UserId != userId)
-        {
             return Results.Forbid();
+
+        if (vote.Value == request.Value)
+            return Results.Ok(new { message = "Vote unchanged.", vote });
+
+        var previousVote = await votes.FindOneAndUpdateAsync(
+            x => x.Id == id && x.UserId == userId,
+            Builders<Vote>.Update.Set(x => x.Value, request.Value),
+            new FindOneAndUpdateOptions<Vote> { ReturnDocument = ReturnDocument.Before });
+
+        if (previousVote == null)
+            return Results.NotFound(new { message = "Vote not found." });
+
+        if (previousVote.Value != request.Value)
+        {
+            var postUpdate = previousVote.Value == 1
+                ? Builders<Post>.Update.Inc(x => x.Upvotes, -1).Inc(x => x.Downvotes, 1)
+                : Builders<Post>.Update.Inc(x => x.Downvotes, -1).Inc(x => x.Upvotes, 1);
+
+            await posts.UpdateOneAsync(x => x.Id == previousVote.PostId, postUpdate);
         }
 
         vote.Value = request.Value;
-        
-        await votes.ReplaceOneAsync(x => x.Id == vote.Id, vote);
-
-        return Results.Ok();
+        return Results.Ok(new { message = "Vote updated successfully.", vote });
     }
 
-    private static async Task<IResult> DeleteVote(string id, ClaimsPrincipal user, IMongoCollection<Vote> votes)
+    private static async Task<IResult> DeleteVote(
+        string id,
+        ClaimsPrincipal user,
+        IMongoCollection<Vote> votes,
+        IMongoCollection<Post> posts)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -93,25 +132,29 @@ public static class VoteEndpoints
             return Results.Unauthorized();
 
         if (!ObjectId.TryParse(id, out _))
-        {
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
 
-        var vote = votes.Find(x => x.Id == id).FirstOrDefault();
-
+        var vote = await votes.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (vote == null)
-        {
             return Results.NotFound(new { message = "Vote not found." });
-        }
 
         if (!isAdmin && vote.UserId != userId)
-        {
             return Results.Forbid();
-        }
 
-        var result = await votes.DeleteOneAsync(x => x.Id == id);
-        return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Vote '{id}' not found." }) //this is definitely unnecessary
-            : Results.Ok(new { message = "Vote deleted successfully.", id });
+        var deletedVote = await votes.FindOneAndDeleteAsync(x => x.Id == id);
+        if (deletedVote == null)
+            return Results.NotFound(new { message = $"Vote '{id}' not found." });
+
+        var postFilter = deletedVote.Value == 1
+            ? Builders<Post>.Filter.And(Builders<Post>.Filter.Eq(x => x.Id, deletedVote.PostId), Builders<Post>.Filter.Gt(x => x.Upvotes, 0))
+            : Builders<Post>.Filter.And(Builders<Post>.Filter.Eq(x => x.Id, deletedVote.PostId), Builders<Post>.Filter.Gt(x => x.Downvotes, 0));
+
+        var postUpdate = deletedVote.Value == 1
+            ? Builders<Post>.Update.Inc(x => x.Upvotes, -1)
+            : Builders<Post>.Update.Inc(x => x.Downvotes, -1);
+
+        await posts.UpdateOneAsync(postFilter, postUpdate);
+
+        return Results.Ok(new { message = "Vote deleted successfully.", id });
     }
 }

@@ -24,6 +24,9 @@ public static class CommentEndpoints
 
     private static async Task<IResult> GetAll(string? sortBy, int? order, int? num, IMongoCollection<Comment> comments)
     {
+        if (num is <= 0)
+            return Results.BadRequest(new { message = "Number of comments must be greater than zero." });
+
         var result = comments.Find(x => true);
         switch (sortBy)
         {
@@ -31,13 +34,11 @@ public static class CommentEndpoints
                 switch (order)
                 {
                     case 1:
-                        result.SortBy(x => x.Upvotes);
+                    case null:
+                        result = result.SortBy(x => x.Upvotes);
                         break;
                     case -1:
-                        result.SortByDescending(x => x.Upvotes);
-                        break;
-                    case null:
-                        result.SortBy(x => x.Upvotes);
+                        result = result.SortByDescending(x => x.Upvotes);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format." });
@@ -48,13 +49,11 @@ public static class CommentEndpoints
                 switch (order)
                 {
                     case 1:
-                        result.SortBy(x => x.Downvotes);
+                    case null:
+                        result = result.SortBy(x => x.Downvotes);
                         break;
                     case -1:
-                        result.SortByDescending(x => x.Downvotes);
-                        break;
-                    case null:
-                        result.SortBy(x => x.Downvotes);
+                        result = result.SortByDescending(x => x.Downvotes);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format." });
@@ -65,13 +64,11 @@ public static class CommentEndpoints
                 switch (order)
                 {
                     case 1:
-                        result.SortBy(x => x.CreationDate);
+                    case null:
+                        result = result.SortBy(x => x.CreationDate);
                         break;
                     case -1:
-                        result.SortByDescending(x => x.CreationDate);
-                        break;
-                    case null:
-                        result.SortBy(x => x.CreationDate);
+                        result = result.SortByDescending(x => x.CreationDate);
                         break;
                     default:
                         return Results.BadRequest(new { message = "Invalid order format." });
@@ -84,16 +81,17 @@ public static class CommentEndpoints
                 return Results.BadRequest(new { message = "Invalid sort format." });
         }
 
-        var output = await result.Limit(num).ToListAsync();
+        if (num.HasValue)
+            result = result.Limit(num.Value);
+
+        var output = await result.ToListAsync();
         return Results.Ok(output);
     }
 
     private static async Task<IResult> GetById(string id, IMongoCollection<Comment> comments)
     {
         if (!ObjectId.TryParse(id, out _))
-        {
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
 
         var result = await comments.Find(x => x.Id == id).FirstOrDefaultAsync();
         return result != null
@@ -101,81 +99,101 @@ public static class CommentEndpoints
             : Results.NotFound(new { message = "Comment not found." });
     }
 
-    private static async Task<IResult> CreateComment(CreateCommentRequest request, ClaimsPrincipal user,
-        IMongoCollection<Comment> comments, IMongoCollection<Post> posts)
+    private static async Task<IResult> CreateComment(
+        CreateCommentRequest request,
+        ClaimsPrincipal user,
+        IMongoCollection<Comment> comments,
+        IMongoCollection<Post> posts,
+        IMongoCollection<User> users)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!ObjectId.TryParse(request.PostId, out var _))
-        {
+        if (!ObjectId.TryParse(request.PostId, out _))
             return Results.BadRequest(new { message = "Invalid post id format." });
-        }
 
-        if (await posts.Find(x => x.Id == request.PostId).FirstOrDefaultAsync() == null)
-        {
+        var content = request.Content?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(content))
+            return Results.BadRequest(new { message = "Comment content cannot be empty." });
+
+        var post = await posts.Find(x => x.Id == request.PostId).FirstOrDefaultAsync();
+        if (post == null)
             return Results.NotFound(new { message = "Post not found." });
-        }
+
+        // Remove these 4 lines if you intentionally want non-members to comment
+        var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
+        var isMember = userEntity?.CommunityMemberships?.Any(x => x.CommunityId == post.CommunityId) ?? false;
+        if (!isMember)
+            return Results.Forbid();
 
         if (request.ParentId != null)
         {
-            if (!ObjectId.TryParse(request.ParentId, out var _))
-            {
+            if (!ObjectId.TryParse(request.ParentId, out _))
                 return Results.BadRequest(new { message = "Invalid parent id format." });
-            }
 
-            if (await comments.Find(x => x.Id == request.ParentId).FirstOrDefaultAsync() == null)
-            {
+            var parentComment = await comments.Find(x => x.Id == request.ParentId).FirstOrDefaultAsync();
+            if (parentComment == null)
                 return Results.NotFound(new { message = "Parent comment not found." });
-            }
+
+            if (parentComment.PostId != request.PostId)
+                return Results.BadRequest(new { message = "Parent comment does not belong to this post." });
         }
 
-        Comment comment = new Comment
+        var comment = new Comment
         {
             AuthorId = userId,
             PostId = request.PostId,
             ParentId = request.ParentId,
-            Content = request.Content
+            Content = content
         };
 
         await comments.InsertOneAsync(comment);
         return Results.Created($"/comments/{comment.Id}", new { comment.Id });
     }
 
-    private static async Task<IResult> UpdateComment(string id, ClaimsPrincipal user, UpdateCommentRequest request,
+    private static async Task<IResult> UpdateComment(
+        string id,
+        ClaimsPrincipal user,
+        UpdateCommentRequest request,
         IMongoCollection<Comment> comments)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId))
             return Results.Unauthorized();
 
-        if (!ObjectId.TryParse(id, out var _))
-        {
+        if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
+
+        var content = request.Content?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(content))
+            return Results.BadRequest(new { message = "Comment content cannot be empty." });
 
         var comment = await comments.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (comment == null)
-        {
             return Results.NotFound(new { message = "Comment not found." });
-        }
 
         if (comment.AuthorId != userId)
-        {
             return Results.Forbid();
-        }
 
-        comment.Content = request.Content;
-        
-        await comments.ReplaceOneAsync(x => x.Id == comment.Id, comment);
+        var updatedComment = await comments.FindOneAndUpdateAsync(
+            x => x.Id == id && x.AuthorId == userId,
+            Builders<Comment>.Update.Set(x => x.Content, content),
+            new FindOneAndUpdateOptions<Comment> { ReturnDocument = ReturnDocument.After });
 
-        return Results.Ok();
+        if (updatedComment == null)
+            return Results.NotFound(new { message = "Comment not found." });
+
+        return Results.Ok(new { message = "Comment updated successfully.", comment = updatedComment });
     }
 
-    private static async Task<IResult> DeleteComment(string id, ClaimsPrincipal user,
-        IMongoCollection<Comment> comments)
+    private static async Task<IResult> DeleteComment(
+        string id,
+        ClaimsPrincipal user,
+        IMongoCollection<Comment> comments,
+        IMongoCollection<Post> posts,
+        IMongoCollection<Community> communities)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -184,25 +202,57 @@ public static class CommentEndpoints
             return Results.Unauthorized();
 
         if (!ObjectId.TryParse(id, out _))
-        {
             return Results.BadRequest(new { message = "Invalid ID format." });
-        }
 
-        var comment = comments.Find(x => x.Id == id).FirstOrDefault();
-
+        var comment = await comments.Find(x => x.Id == id).FirstOrDefaultAsync();
         if (comment == null)
-        {
             return Results.NotFound(new { message = "Comment not found." });
-        }
 
-        if (!isAdmin && comment.AuthorId != userId)
+        var isAuthor = comment.AuthorId == userId;
+        var isModerator = false;
+
+        if (!isAdmin && !isAuthor)
         {
-            return Results.Forbid();
+            var post = await posts.Find(x => x.Id == comment.PostId).FirstOrDefaultAsync();
+            if (post != null)
+            {
+                var community = await communities.Find(x => x.Id == post.CommunityId).FirstOrDefaultAsync();
+                isModerator = community != null && (community.OwnerId == userId || community.ModeratorIds.Contains(userId));
+            }
         }
 
-        var result = await comments.DeleteOneAsync(x => x.Id == id);
-        return result.DeletedCount == 0
-            ? Results.NotFound(new { message = $"Comment '{id}' not found." }) //this is definitely unnecessary
-            : Results.Ok(new { message = "Comment deleted successfully.", id });
+        if (!isAdmin && !isAuthor && !isModerator)
+            return Results.Forbid();
+
+        var idsToDelete = new HashSet<string> { id };
+        var frontier = new List<string> { id };
+
+        while (frontier.Count > 0)
+        {
+            var childIds = await comments
+                .Find(Builders<Comment>.Filter.In(x => x.ParentId, frontier))
+                .Project(x => x.Id)
+                .ToListAsync();
+
+            var nextFrontier = new List<string>();
+            foreach (var childId in childIds)
+            {
+                if (!string.IsNullOrEmpty(childId) && idsToDelete.Add(childId))
+                    nextFrontier.Add(childId);
+            }
+
+            frontier = nextFrontier;
+        }
+
+        var result = await comments.DeleteManyAsync(Builders<Comment>.Filter.In(x => x.Id, idsToDelete));
+        if (result.DeletedCount == 0)
+            return Results.NotFound(new { message = $"Comment '{id}' not found." });
+
+        return Results.Ok(new
+        {
+            message = "Comment deleted successfully.",
+            id,
+            deletedCount = result.DeletedCount
+        });
     }
 }
