@@ -162,7 +162,7 @@ public static class UserEndpoints
         ClaimsPrincipal user,
         IMongoCollection<User> users,
         IMongoCollection<Community> communities,
-        Cloudinary cloudinary)
+        Func<Cloudinary> cloudinaryFactory)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -259,13 +259,15 @@ public static class UserEndpoints
             update = update.Set(x => x.CommunityMemberships, updatedMemberships);
 
         var oldProfileImage = existingUser.ProfileImage;
+        var imageClient = hasProfileImage || (request.RemoveProfileImage && CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
+            ? cloudinaryFactory() : null;
         string? uploadedProfileUrl = null;
         var imageUploaded = false;
 
         if (hasProfileImage)
         {
             var (uploadedUrl, uploadError) = await CloudinaryImageHelper.UploadImageAsync(
-                cloudinary,
+                imageClient!,
                 request.ProfileImage!,
                 $"users/{id}/profile");
 
@@ -292,14 +294,14 @@ public static class UserEndpoints
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
             if (imageUploaded && !CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
-                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"users/{id}/profile");
+                await CloudinaryImageHelper.TryDeleteImageAsync(imageClient!, $"users/{id}/profile");
 
             return Results.Conflict(new { message = "Username is already taken." });
         }
         catch
         {
             if (imageUploaded && !CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
-                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"users/{id}/profile");
+                await CloudinaryImageHelper.TryDeleteImageAsync(imageClient!, $"users/{id}/profile");
 
             throw;
         }
@@ -307,7 +309,7 @@ public static class UserEndpoints
         if (previousUser == null)
         {
             if (imageUploaded && !CloudinaryImageHelper.IsCloudinaryUrl(oldProfileImage))
-                await CloudinaryImageHelper.TryDeleteImageAsync(cloudinary, $"users/{id}/profile");
+                await CloudinaryImageHelper.TryDeleteImageAsync(imageClient!, $"users/{id}/profile");
 
             return Results.NotFound(new { message = "User not found." });
         }
@@ -337,10 +339,10 @@ public static class UserEndpoints
             }
         }
 
-        if (request.RemoveProfileImage)
+        if (request.RemoveProfileImage && imageClient != null)
         {
             await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(
-                cloudinary, previousUser.ProfileImage, $"users/{id}/profile");
+                imageClient, previousUser.ProfileImage, $"users/{id}/profile");
         }
 
         var finalProfileImage = hasProfileImage
@@ -402,7 +404,7 @@ public static class UserEndpoints
         ClaimsPrincipal user,
         IMongoCollection<User> users,
         IMongoCollection<Community> communities,
-        Cloudinary cloudinary)
+        Func<Cloudinary> cloudinaryFactory)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -435,8 +437,9 @@ public static class UserEndpoints
                 Builders<Community>.Update.Inc(x => x.MemberCount, -1));
         }
 
-        await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(
-            cloudinary, deletedUser.ProfileImage, $"users/{id}/profile");
+        if (CloudinaryImageHelper.IsCloudinaryUrl(deletedUser.ProfileImage))
+            await CloudinaryImageHelper.TryDeleteImageIfCloudinaryAsync(
+                cloudinaryFactory(), deletedUser.ProfileImage, $"users/{id}/profile");
 
         return Results.Ok(new { message = "User deleted successfully.", id });
     }
