@@ -207,8 +207,16 @@ public static class UserEndpoints
             await CloudinaryImageHelper.ValidateImageAsync(request.ProfileImage!, "Profile image") is { } imageError)
             return imageError;
 
+        var hasMemberships = request.CommunityMemberships is { Count: > 0 };
+        if (hasMemberships && request.ClearCommunityMemberships)
+            return Results.BadRequest(new { message = "Cannot update and clear community memberships in the same request." });
+
         List<CommunityMembership>? updatedMemberships = null;
-        if (request.CommunityMemberships != null)
+        if (request.ClearCommunityMemberships)
+        {
+            updatedMemberships = [];
+        }
+        else if (request.CommunityMemberships != null)
         {
             foreach (var membership in request.CommunityMemberships)
             {

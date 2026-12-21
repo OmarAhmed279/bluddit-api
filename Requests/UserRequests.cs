@@ -19,6 +19,7 @@ public record UpdateUserRequest
     
     public IFormFile? ProfileImage { get; init; }
     public bool RemoveProfileImage { get; init; }
+    public bool ClearCommunityMemberships { get; init; }
 }
 
 public record ChangePasswordRequest
