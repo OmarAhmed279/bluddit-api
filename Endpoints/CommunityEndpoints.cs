@@ -161,8 +161,7 @@ public static class CommunityEndpoints
                     Name = form["name"].ToString(),
                     Description = form["description"].ToString(),
                     BannerImage = form.Files.GetFile("bannerImage"),
-                    ProfileImage = form.Files.GetFile("profileImage"),
-                    RulesList = form["rulesList"].Select(rule => rule ?? "").ToList()
+                    ProfileImage = form.Files.GetFile("profileImage")
                 };
             }
             else if (httpRequest.HasJsonContentType())
@@ -179,10 +178,6 @@ public static class CommunityEndpoints
         var name = request.Name?.Trim();
         if (string.IsNullOrWhiteSpace(name) || name.Length > 100)
             return Results.BadRequest(new { message = "Community name must be between 1 and 100 characters." });
-
-        var rules = (request.RulesList ?? []).Select(rule => rule?.Trim() ?? "").ToList();
-        if (rules.Count > 20 || rules.Any(rule => rule.Length is < 1 or > 500))
-            return Results.BadRequest(new { message = "Provide up to 20 rules of 1–500 characters each." });
 
         if (!await users.Find(x => x.Id == userId).AnyAsync())
             return Results.Unauthorized();
@@ -255,7 +250,6 @@ public static class CommunityEndpoints
             OwnerId = userId,
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
-            RulesList = rules,
             BannerImageUrl = bannerImageUrl,
             ProfileImageUrl = profileImageUrl
         };
