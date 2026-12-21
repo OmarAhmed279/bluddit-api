@@ -209,13 +209,6 @@ public static class PostEndpoints
         if (community == null)
             return Results.NotFound(new { message = "Community not found." });
 
-        var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
-
-        var isMember = userEntity?.CommunityMemberships?.Any(x => x.CommunityId == request.CommunityId) ?? false;
-
-        if (!isMember)
-            return Results.Forbid();
-
         if (request.Image != null &&
             await CloudinaryImageHelper.ValidateImageAsync(request.Image, "Post image") is { } imageError)
             return imageError;
