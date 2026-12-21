@@ -1,5 +1,6 @@
 using System.Text;
 using Bluddit.Api.Configurations;
+using Bluddit.Api.Data;
 using Bluddit.Api.Models;
 using Bluddit.Api.Endpoints;
 using DotNetEnv;
@@ -78,6 +79,11 @@ builder.Services.AddOpenApi();
 builder.Services.AddValidation();
 
 var app = builder.Build();
+
+if (args.Contains("--seed"))
+{
+    await DatabaseSeeder.SeedAsync(connectionString, databaseName);
+}
 
 app.UseHttpsRedirection();
 app.UseCors("DevFrontend");
