@@ -10,6 +10,7 @@ public record CreatePostRequest
     public required string Title {get; init; }
     [Required, StringLength(40000, MinimumLength = 1)]
     public required string Body {get; init; }
+    public IFormFile? Image { get; init; }
 }
 
 public record UpdatePostRequest()

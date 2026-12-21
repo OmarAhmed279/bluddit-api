@@ -4,6 +4,9 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
+using CloudinaryDotNet;
+using CloudinaryDotNet.Actions;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Bluddit.Api.Endpoints;
 
@@ -21,7 +24,7 @@ public static class PostEndpoints
         group.MapGet("/{id}/comments", GetCommentsByPostId);
 
         //private
-        group.MapPost("/", CreatePost).RequireAuthorization();
+        group.MapPost("/", CreatePost).RequireAuthorization().DisableAntiforgery();
         group.MapPut("/{id}", UpdatePost).RequireAuthorization();
         group.MapDelete("/{id}", DeletePost).RequireAuthorization();
     }
@@ -180,7 +183,7 @@ public static class PostEndpoints
             return Results.BadRequest(new { message = "Invalid ID format." });
         }
         
-        var output = votes.Find(x => x.PostId == id).ToListAsync();
+        var output = await votes.Find(x => x.PostId == id).ToListAsync();
         
         return Results.Ok(output);
     }
@@ -209,60 +212,80 @@ public static class PostEndpoints
         return Results.Ok(result);
     }
 
-    private static async Task<IResult> CreatePost(CreatePostRequest request, ClaimsPrincipal user,
-        IMongoCollection<Post> posts, IMongoCollection<Community> communities, IMongoCollection<User> users)
+    private static async Task<IResult> CreatePost(
+    [FromForm] CreatePostRequest request,
+    ClaimsPrincipal user,
+    IMongoCollection<Post> posts,
+    IMongoCollection<Community> communities,
+    IMongoCollection<User> users,
+    Cloudinary cloudinary)
+{
+    var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+    if (string.IsNullOrWhiteSpace(userId))
+        return Results.Unauthorized();
+    
+    if (!ObjectId.TryParse(request.CommunityId, out _))
+        return Results.BadRequest(new { message = "Invalid community ID format." });
+    
+    var community = await communities.Find(x => x.Id == request.CommunityId).FirstOrDefaultAsync();
+
+    if (community == null)
+        return Results.NotFound(new { message = "Community not found." });
+
+    var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
+
+    var isMember = userEntity?.CommunityMemberships?.Any(x => x.CommunityId == request.CommunityId) ?? false;
+
+    if (!isMember)
+        return Results.Forbid();
+    
+    var imageUrl = string.Empty;
+
+    if (request.Image is { Length: > 0 })
     {
-        // Get the authenticated user's ID from the JWT claims
-        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        var allowedTypes = new[] { "image/jpeg", "image/png", "image/webp" };
+        if (!allowedTypes.Contains(request.Image.ContentType))
+            return Results.BadRequest(new { message = "Only JPG, PNG, and WebP images are allowed." });
 
-        if (string.IsNullOrWhiteSpace(userId))
-            return Results.Unauthorized();
+        const long maxFileSize = 10 * 1024 * 1024;
+        if (request.Image.Length > maxFileSize)
+            return Results.BadRequest(new { message = "Image size cannot exceed 10 MB." });
 
-        // Validate community ID
-        if (!ObjectId.TryParse(request.CommunityId, out _))
-            return Results.BadRequest(new { message = "Invalid community ID format." });
-
-        // request record is what should validates input -> /Requests/CreatePostRequest
-        /*if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.Body))
+        await using var stream = request.Image.OpenReadStream();
+        var uploadParams = new ImageUploadParams
         {
-            return Results.BadRequest( new { message = "Title and body are required." });
-        }*/
-
-        /*if (request.Title.Length > 300 || request.Body.Length > 40000)
-        {
-            return Results.BadRequest( new { message = "Title or body exceeds the allowed length." });
-        }*/
-
-        // Check whether the community exists
-        var community = await communities.Find(x => x.Id == request.CommunityId).FirstOrDefaultAsync();
-
-        if (community == null)
-            return Results.NotFound(new { message = "Community not found." });
-
-        var userEntity = await users.Find(x => x.Id == userId).FirstOrDefaultAsync();
-
-        var isMember = userEntity.CommunityMemberships?.Any(x => x.CommunityId == request.CommunityId) ?? false;
-
-        if (!isMember)
-            return Results.Forbid();
-
-        // Create the post
-        var post = new Post
-        {
-            AuthorId = userId,
-            CommunityId = request.CommunityId,
-            Title = request.Title,
-            Content = request.Body,
+            File = new FileDescription(request.Image.FileName, stream),
+            PublicId = $"posts/{Guid.NewGuid()}",
+            Overwrite = true
         };
 
-        await posts.InsertOneAsync(post);
+        var uploadResult = await cloudinary.UploadAsync(uploadParams);
 
-        return Results.Created($"/posts/{post.Id}", new
-        {
-            message = "Post created successfully.",
-            post
-        });
+        if (uploadResult.Error != null)
+            return Results.Problem($"Image upload failed: {uploadResult.Error.Message}");
+
+        imageUrl = uploadResult.SecureUrl?.ToString() ?? string.Empty;
     }
+    
+    var post = new Post
+    {
+        AuthorId = userId,
+        CommunityId = request.CommunityId,
+        Title = request.Title,
+        Content = request.Body,
+        ImageUrl = imageUrl
+    };
+
+    await posts.InsertOneAsync(post);
+
+    return Results.Created($"/posts/{post.Id}", new
+    {
+        message = "Post created successfully.",
+        post
+    });
+}
+
 
     private static async Task<IResult> UpdatePost(string id, UpdatePostRequest request, ClaimsPrincipal user,
         IMongoCollection<Post> posts)

@@ -15,6 +15,7 @@ public class Community
     [BsonRepresentation(BsonType.ObjectId)]
     public List<String> ModeratorIds { get; set; } = [];
 
+    public int MemberCount { get; set; }
     public List<String>? RulesList { get; set; }
     
     public string Name { get; set; } = string.Empty;

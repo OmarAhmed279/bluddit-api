@@ -165,8 +165,12 @@ public static class UserEndpoints
         return Results.Ok(result);
     }
     
-    private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, ClaimsPrincipal user,
-        IMongoCollection<User> users)
+    private static async Task<IResult> UpdateUser(
+        string id,
+        UpdateUserRequest request,
+        ClaimsPrincipal user,
+        IMongoCollection<User> users,
+        IMongoCollection<Community> communities)
     {
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
         var isAdmin = user.IsInRole("admin");
@@ -184,23 +188,86 @@ public static class UserEndpoints
 
         if (existingUser == null)
             return Results.NotFound(new { message = "User not found." });
-
+        
         var username = request.Username.Trim();
 
-        if (string.IsNullOrWhiteSpace(username))
-            return Results.BadRequest(new { message = "Username cannot be empty." });
-
-        if (request.Biography?.Length > 500)
-            return Results.BadRequest(new { message = "Biography cannot exceed 500 characters." });
-
-        var usernameExists = await users.Find(x => x.Username.ToLower() == username.ToLower() && x.Id != id).AnyAsync();
+        var usernameExists = await users
+            .Find(x => x.Username.ToLower() == username.ToLower() && x.Id != id)
+            .AnyAsync();
 
         if (usernameExists)
             return Results.Conflict(new { message = "Username is already taken." });
-
+        
         var biography = string.IsNullOrWhiteSpace(request.Biography) ? null : request.Biography.Trim();
+        if (biography?.Length > 500)
+            return Results.BadRequest(new { message = "Biography cannot exceed 500 characters." });
+        
+        var update = Builders<User>.Update
+            .Set(x => x.Username, username)
+            .Set(x => x.Biography, biography);
+        
+        var profileImage = existingUser.ProfileImage;
+        if (request.ProfileImageUrl != null)
+        {
+            profileImage = request.ProfileImageUrl.Trim();
+            update = update.Set(x => x.ProfileImage, profileImage);
+        }
+        
+        var isAdministrator = existingUser.IsAdministrator;
+        if (request.IsAdmin.HasValue)
+        {
+            if (!isAdmin)
+                return Results.Forbid();
 
-        var update = Builders<User>.Update.Set(x => x.Username, username).Set(x => x.Biography, biography);
+            isAdministrator = request.IsAdmin.Value;
+            update = update.Set(x => x.IsAdministrator, isAdministrator);
+        }
+        
+        var updatedMemberships = existingUser.CommunityMemberships;
+        if (request.CommunityMemberships != null)
+        {
+            foreach (var membership in request.CommunityMemberships)
+            {
+                if (!ObjectId.TryParse(membership.CommunityId, out _))
+                    return Results.BadRequest(new { message = $"Invalid community ID format: {membership.CommunityId}" });
+            }
+
+            var existingRoles = existingUser.CommunityMemberships?
+                .ToDictionary(m => m.CommunityId, m => m.Role) ?? new();
+
+            updatedMemberships = request.CommunityMemberships
+                .DistinctBy(m => m.CommunityId)
+                .Select(m => new CommunityMembership
+                {
+                    CommunityId = m.CommunityId,
+                    Role = isAdmin
+                        ? m.Role
+                        : existingRoles.GetValueOrDefault(m.CommunityId, UserRole.Normal)
+                })
+                .ToList();
+
+            var existingIds = existingRoles.Keys.ToHashSet();
+            var newIds = updatedMemberships.Select(m => m.CommunityId).ToHashSet();
+
+            var addedIds = newIds.Except(existingIds).ToList();
+            var removedIds = existingIds.Except(newIds).ToList();
+
+            if (addedIds.Count > 0)
+            {
+                await communities.UpdateManyAsync(
+                    Builders<Community>.Filter.In(x => x.Id, addedIds),
+                    Builders<Community>.Update.Inc(x => x.MemberCount, 1));
+            }
+
+            if (removedIds.Count > 0)
+            {
+                await communities.UpdateManyAsync(
+                    Builders<Community>.Filter.In(x => x.Id, removedIds),
+                    Builders<Community>.Update.Inc(x => x.MemberCount, -1));
+            }
+
+            update = update.Set(x => x.CommunityMemberships, updatedMemberships);
+        }
 
         await users.UpdateOneAsync(x => x.Id == id, update);
 
@@ -209,9 +276,13 @@ public static class UserEndpoints
             message = "User updated successfully.",
             userId = id,
             username,
-            biography
+            biography,
+            profileImage,
+            isAdministrator,
+            communityMemberships = updatedMemberships
         });
     }
+
 
     private static async Task<IResult> ChangePassword(string id, ChangePasswordRequest request, ClaimsPrincipal user,
         IMongoCollection<User> users)

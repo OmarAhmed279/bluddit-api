@@ -3,6 +3,7 @@ using Bluddit.Api.Configurations;
 using Bluddit.Api.Data;
 using Bluddit.Api.Models;
 using Bluddit.Api.Endpoints;
+using CloudinaryDotNet;
 using DotNetEnv;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -54,6 +55,8 @@ builder.Services.AddSingleton(database.GetCollection<Post>("posts"));
 builder.Services.AddSingleton(database.GetCollection<Comment>("comments"));
 builder.Services.AddSingleton(database.GetCollection<Community>("communities"));
 builder.Services.AddSingleton(database.GetCollection<Vote>("votes"));
+
+builder.Services.AddSingleton(_ => new Cloudinary { Api = { Secure = true } });
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>

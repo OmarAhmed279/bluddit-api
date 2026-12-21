@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
@@ -16,9 +17,9 @@ public class User
     public string? Id { get; set; }
 
     public string Username { get; set; } = string.Empty;
+    [JsonIgnore]
     public string PasswordHash { get; set; } = string.Empty;
     public string ProfileImage { get; set; } = string.Empty;
-    
     public string? Biography { get; set; }
     public int Karma { get; set; } = 0;
     public Boolean IsAdministrator { get; set; } = false;
