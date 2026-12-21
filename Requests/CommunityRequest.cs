@@ -22,4 +22,6 @@ public record UpdateCommunityRequest
     public bool RemoveBannerImage { get; init; }
     
     public bool RemoveProfileImage { get; init; }
+    public bool UpdateRules { get; init; }
+    public List<string>? RulesList { get; init; }
 }
