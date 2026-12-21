@@ -98,5 +98,6 @@ app.MapPostEndpoints();
 app.MapCommentEndpoints();
 app.MapCommunityEndpoints();
 app.MapVoteEndpoints();
+app.MapGeminiEndpoints();
 
 app.Run();
