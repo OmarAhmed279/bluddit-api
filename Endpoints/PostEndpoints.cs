@@ -18,6 +18,7 @@ public static class PostEndpoints
         group.MapGet("/{id}", GetById);
         group.MapGet("/search", GetPostByName);
         group.MapGet("/{id}/votes", GetVotesByPostId);
+        group.MapGet("/{id}/comments", GetCommentsByPostId);
 
         //private
         group.MapPost("/", CreatePost).RequireAuthorization();
@@ -104,6 +105,69 @@ public static class PostEndpoints
             : Results.NotFound(new { message = "Posts not found." });
     }
 
+    private static async Task<IResult> GetCommentsByPostId(string id, string? sortyBy , int? order, IMongoCollection<Post> posts, IMongoCollection<Comment> comments)
+    {
+        var result = comments.Find(x => true);
+        switch (sortyBy)
+        {
+            case "upvotes":
+                switch (order)
+                {
+                    case 1:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    case -1:
+                        result.SortByDescending(x => x.Upvotes);
+                        break;
+                    case null:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = "Invalid order format." });
+                }
+                break;
+            case "date":
+                switch (order)
+                {
+                    case 1:
+                        result.SortBy(x => x.CreationDate);
+                        break;
+                    case -1:
+                        result.SortByDescending(x => x.CreationDate);
+                        break;
+                    case null:
+                        result.SortBy(x => x.CreationDate);
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = "Invalid order format." });
+                }
+                break;
+            case null:
+                switch (order)
+                {
+                    case 1:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    case -1:
+                        result.SortByDescending(x => x.Upvotes);
+                        break;
+                    case null:
+                        result.SortBy(x => x.Upvotes);
+                        break;
+                    default:
+                        return Results.BadRequest(new { message = "Invalid order format." });
+                }
+                break;
+            default:
+                return Results.BadRequest(new { message = "Invalid sort format." });
+            
+        }
+        
+        //continue
+
+        return null;
+    }
+    
     private static async Task<IResult> GetVotesByPostId(string id, IMongoCollection<Post> posts)
     {
         return null;

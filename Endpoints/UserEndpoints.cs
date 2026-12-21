@@ -16,7 +16,8 @@ public static class UserEndpoints
         group.MapGet("/", GetAll);
         group.MapGet("/{id}", GetById);
         group.MapGet("/{id}/votes", GetVotesByUserId);
-        group.MapGet("/{id}/posts", GetPostsById);
+        group.MapGet("/{id}/posts", GetPostsByUserId);
+        group.MapGet("/{id}/comments", GetCommentsByUserId);
 
         //private
         group.MapPut("/{id}", UpdateUser).RequireAuthorization();
@@ -109,7 +110,7 @@ public static class UserEndpoints
         return null;
     }
 
-    private static async Task<IResult> GetPostsById(string id, int? num, IMongoCollection<Post> posts)
+    private static async Task<IResult> GetPostsByUserId(string id, int? num, IMongoCollection<Post> posts)
     {
         if (!ObjectId.TryParse(id, out _))
             return Results.BadRequest(new { message = "Invalid user ID format." });
@@ -129,6 +130,11 @@ public static class UserEndpoints
         return Results.Ok(result);
     }
 
+    private static async Task<IResult> GetCommentsByUserId(string id, IMongoCollection<Post> posts)
+    {
+        return null;
+    }
+    
     private static async Task<IResult> UpdateUser(string id, UpdateUserRequest request, ClaimsPrincipal user,
         IMongoCollection<User> users)
     {

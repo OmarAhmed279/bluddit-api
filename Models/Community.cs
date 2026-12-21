@@ -15,6 +15,8 @@ public class Community
     [BsonRepresentation(BsonType.ObjectId)]
     public List<String> ModeratorIds { get; set; } = [];
 
+    public List<String>? RulesList { get; set; }
+    
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public DateTime CreationDate { get; set; } = DateTime.UtcNow;
