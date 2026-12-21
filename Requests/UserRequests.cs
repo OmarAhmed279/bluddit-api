@@ -15,6 +15,9 @@ public record UpdateUserRequest
     public string? Biography { get; init; }
     
     public List<CommunityMembership>? CommunityMemberships { get; set; }
+    public bool? IsAdmin { get; set; }
+    
+    public string? ProfileImageUrl { get; init; }
 }
 
 public record ChangePasswordRequest
