@@ -91,13 +91,24 @@ public static class VoteEndpoints
             return Results.Conflict(new { message = "You have already voted on this post." });
         }
 
-        var postUpdate = request.Value == 1
-            ? Builders<Post>.Update.Inc(x => x.Upvotes, 1)
-            : Builders<Post>.Update.Inc(x => x.Downvotes, 1);
+        if (request.CommentId == null)
+        {
+            var postUpdate = request.Value == 1
+                ? Builders<Post>.Update.Inc(x => x.Upvotes, 1)
+                : Builders<Post>.Update.Inc(x => x.Downvotes, 1);   
+            
+            await posts.UpdateOneAsync(x => x.Id == request.PostId, postUpdate);
+        }
+        else
+        {
+            var commentUpdate = request.Value == 1 
+                ? Builders<Comment>.Update.Inc(x => x.Upvotes, 1)
+                : Builders<Comment>.Update.Inc(x => x.Downvotes, 1);
+            
+            await comments.UpdateOneAsync(x => x.Id == request.CommentId, commentUpdate);
+        }
 
-        await posts.UpdateOneAsync(x => x.Id == request.PostId, postUpdate);
-
-        return Results.Created($"/votes/{vote.Id}", new { vote.Id, vote.PostId, vote.Value });
+        return Results.Created($"/votes/{vote.Id}", new { vote.Id, vote.PostId, vote.CommentId, vote.Value });
     }
 
     private static async Task<IResult> UpdateVote(
