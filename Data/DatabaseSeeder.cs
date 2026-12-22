@@ -102,7 +102,7 @@ public static class DatabaseSeeder
                 var bio = f.Lorem.Sentence(10);
                 return bio.Length > 500 ? bio[..500] : bio;
             })
-            .RuleFor(u => u.Karma, f => f.Random.Int(min: 5, max:20)) // Computed from actual votes below
+            .RuleFor(u => u.Karma, f => f.Random.Int(min: 5, max:20))
             .RuleFor(u => u.IsAdministrator, f => f.Random.Bool(0.005f))
             .RuleFor(u => u.CommunityMemberships, _ => [])
             .RuleFor(u => u.CreationDate, f => f.Date.Between(now.AddYears(-2), now.AddDays(-90)).ToUniversalTime());
