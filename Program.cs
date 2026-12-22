@@ -17,7 +17,7 @@ Env.TraversePath().Load();
 var dbUser = Environment.GetEnvironmentVariable("MONGODB_USERNAME") ?? throw new InvalidOperationException("MONGODB_USERNAME is missing.");
 var dbPassword = Environment.GetEnvironmentVariable("MONGODB_PASSWORD") ?? throw new InvalidOperationException("MONGODB_PASSWORD is missing.");
 var dbClusterUrl = Environment.GetEnvironmentVariable("MONGODB_URI") ?? throw new InvalidOperationException("MONGODB_URI is missing.");
-var databaseName = "BludditDb_FakeDataV3";
+var databaseName = "BludditDb_FakeDataV4_LASTVERSION";
 
 var jwt = Environment.GetEnvironmentVariable("JWT_SECRET") ?? throw new InvalidOperationException("JWT_SECRET is missing.");
 
