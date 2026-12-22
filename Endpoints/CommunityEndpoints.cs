@@ -213,7 +213,7 @@ public static class CommunityEndpoints
 
             profileImageUrl = uploadResult.SecureUrl.ToString();
         }
-
+        
         var community = new Community
         {
             Id = communityId,
@@ -221,7 +221,8 @@ public static class CommunityEndpoints
             Name = name,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
             BannerImageUrl = bannerImageUrl,
-            ProfileImageUrl = profileImageUrl
+            ProfileImageUrl = profileImageUrl,
+            RulesList = request.RulesList
         };
 
         try
@@ -387,6 +388,8 @@ public static class CommunityEndpoints
 
         if (request.Description != null)
             community.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+
+        community.RulesList = request.RulesList;
 
         try
         {
